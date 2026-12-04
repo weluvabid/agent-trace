@@ -1,6 +1,7 @@
 import type { TraceEvent } from '../domain/model';
 import { canTransitionExecution, transitionExecution } from '../domain/state-machine';
 import { createInterruptedExecutionRecord, isWorkerLeaseStale } from './recovery';
+import { tryWithExecutionLock } from './ownership';
 import type { SimulationRecord } from '../runtime/contracts';
 
 const DATABASE_NAME = 'agenttrace-workspace';
@@ -231,55 +232,70 @@ export async function updateSimulationRecord(record: SimulationRecord): Promise<
 
 /**
  * Marks executions left running by a terminated browser worker as failed.
- * A fresh worker lease protects executions owned by another open tab.
+ * Web Locks prevent a suspended-but-live worker from being mistaken for a dead
+ * one. Timestamp leases remain the fallback when Web Locks are unavailable.
  */
 export async function recoverStaleExecutions(
   now = Date.now(),
   leaseTimeoutMs = 60_000,
 ): Promise<number> {
-  const database = await openDatabase();
+  const records = await listSimulationRecords();
   let recovered = 0;
 
-  try {
-    const transaction = database.transaction([EXECUTIONS, TRACE_EVENTS], 'readwrite', {
-      durability: 'strict',
-    });
-    const executionStore = transaction.objectStore(EXECUTIONS);
-    const eventStore = transaction.objectStore(TRACE_EVENTS);
-    const request = executionStore.openCursor();
+  for (const candidate of records) {
+    if (
+      candidate.execution.status !== 'running' ||
+      !isWorkerLeaseStale(candidate.workerLease?.heartbeatAt, now, leaseTimeoutMs)
+    ) {
+      continue;
+    }
 
-    request.onsuccess = () => {
-      const cursor = request.result;
+    const didRecover = await tryWithExecutionLock(candidate.execution.id, async () => {
+      const database = await openDatabase();
 
-      if (!cursor) return;
-
-      const record = cursor.value as SimulationRecord;
-
-      if (
-        record.execution.status === 'running' &&
-        isWorkerLeaseStale(record.workerLease?.heartbeatAt, now, leaseTimeoutMs)
-      ) {
-        const completedAt = new Date(now).toISOString();
-        const failed = createInterruptedExecutionRecord(record, completedAt);
-        const event = failed.events[failed.events.length - 1];
-
-        cursor.update(failed);
-        eventStore.add({
-          key: eventKey(event),
-          eventId: event.id,
-          executionId: event.executionId,
-          event,
+      try {
+        const transaction = database.transaction([EXECUTIONS, TRACE_EVENTS], 'readwrite', {
+          durability: 'strict',
         });
-        recovered += 1;
+        const executionStore = transaction.objectStore(EXECUTIONS);
+        const eventStore = transaction.objectStore(TRACE_EVENTS);
+        const request = executionStore.get(candidate.execution.id);
+        let changed = false;
+
+        request.onsuccess = () => {
+          const current = request.result as SimulationRecord | undefined;
+
+          if (
+            !current ||
+            current.execution.status !== 'running' ||
+            !isWorkerLeaseStale(current.workerLease?.heartbeatAt, now, leaseTimeoutMs)
+          ) {
+            return;
+          }
+
+          const failed = createInterruptedExecutionRecord(current, new Date(now).toISOString());
+          const event = failed.events[failed.events.length - 1];
+
+          executionStore.put(failed);
+          eventStore.add({
+            key: eventKey(event),
+            eventId: event.id,
+            executionId: event.executionId,
+            event,
+          });
+          changed = true;
+        };
+
+        await transactionDone(transaction);
+
+        return changed;
+      } finally {
+        database.close();
       }
+    });
 
-      cursor.continue();
-    };
-
-    await transactionDone(transaction);
-
-    return recovered;
-  } finally {
-    database.close();
+    if (didRecover) recovered += 1;
   }
+
+  return recovered;
 }

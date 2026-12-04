@@ -3,6 +3,7 @@
 import { resolveApproval, resumeApprovedExecution } from '../domain/approval';
 import { transitionExecution } from '../domain/state-machine';
 import { indexedDbExecutionRepository } from '../persistence/repository';
+import { withExecutionLock } from '../persistence/ownership';
 import { putWorkspaceRecord } from '../persistence/workspace';
 import { DEFAULT_SIMULATION_CONFIG, validateSimulationConfig } from '../runtime/contracts';
 import type { RuntimeCommand, RuntimeMessage, SimulationRecord } from '../runtime/contracts';
@@ -134,92 +135,100 @@ async function startSimulation(
           `ex_${crypto.randomUUID()}`,
         );
 
-        executionOwners.set(finalRecord.execution.id, command.requestId);
-        await putWorkspaceRecord('agents', {
-          id: 'agent_local_simulation',
-          name: 'Local simulation agent',
-          description: 'Rule-based agent policy used by the deterministic browser simulator.',
-        });
-        await putWorkspaceRecord('agentVersions', {
-          id: 'agent_local_simulation_v1',
-          agentId: 'agent_local_simulation',
-          version: '1.0.0',
-          configurationHash: finalRecord.configHash,
-          createdAt: finalRecord.execution.startedAt,
-        });
-        await putWorkspaceRecord('simulationConfigs', {
-          id: finalRecord.configHash,
-          config,
-          algorithmVersion: finalRecord.algorithmVersion,
-          createdAt: finalRecord.execution.startedAt,
-        });
+        let wasCancelled = false;
 
-        let current: SimulationRecord = {
-          ...finalRecord,
-          execution: {
-            ...finalRecord.execution,
-            status: 'running',
-            completedAt: undefined,
-          },
-          events: [],
-        };
+        await withExecutionLock(finalRecord.execution.id, async () => {
+          executionOwners.set(finalRecord.execution.id, command.requestId);
+          await putWorkspaceRecord('agents', {
+            id: 'agent_local_simulation',
+            name: 'Local simulation agent',
+            description: 'Rule-based agent policy used by the deterministic browser simulator.',
+          });
+          await putWorkspaceRecord('agentVersions', {
+            id: 'agent_local_simulation_v1',
+            agentId: 'agent_local_simulation',
+            version: '1.0.0',
+            configurationHash: finalRecord.configHash,
+            createdAt: finalRecord.execution.startedAt,
+          });
+          await putWorkspaceRecord('simulationConfigs', {
+            id: finalRecord.configHash,
+            config,
+            algorithmVersion: finalRecord.algorithmVersion,
+            createdAt: finalRecord.execution.startedAt,
+          });
 
-        await persistRecord(current, true);
-        executionIds.push(current.execution.id);
-
-        const eventBatchSize = 3;
-
-        for (
-          let eventOffset = 0;
-          eventOffset < finalRecord.events.length;
-          eventOffset += eventBatchSize
-        ) {
-          if (!active.get(command.requestId)) break;
-
-          const batch = finalRecord.events.slice(eventOffset, eventOffset + eventBatchSize);
-          const simulatedDelay = batch.reduce((total, event) => {
-            const duration =
-              event.durationMs === undefined
-                ? 16
-                : Math.max(12, Math.min(180, event.durationMs * 0.08));
-
-            return total + duration;
-          }, 0);
-
-          await delay(simulatedDelay);
-          current = { ...current, events: [...current.events, ...batch] };
-          await persistRecord(current, false);
-        }
-
-        if (!active.get(command.requestId)) {
-          const cancelledAt = new Date().toISOString();
-          const cancellationEvent = {
-            id: `${current.execution.id}:cancelled`,
-            executionId: current.execution.id,
-            sequence: current.events.length,
-            timestamp: cancelledAt,
-            type: 'error' as const,
-            payload: { code: 'SIMULATION_CANCELLED', retryable: false },
-          };
-
-          current = {
-            ...current,
+          let current: SimulationRecord = {
+            ...finalRecord,
             execution: {
-              ...current.execution,
-              status: transitionExecution(current.execution.status, 'cancelled'),
-              completedAt: cancelledAt,
+              ...finalRecord.execution,
+              status: 'running',
+              completedAt: undefined,
             },
-            events: [...current.events, cancellationEvent],
+            events: [],
           };
-          await persistRecord(current, false);
-          completedCount += 1;
-          break;
-        }
 
-        current = { ...finalRecord, events: [...finalRecord.events] };
-        await persistRecord(current, false);
-        executionOwners.delete(current.execution.id);
-        completedCount += 1;
+          await persistRecord(current, true);
+          executionIds.push(current.execution.id);
+
+          const eventBatchSize = 3;
+
+          for (
+            let eventOffset = 0;
+            eventOffset < finalRecord.events.length;
+            eventOffset += eventBatchSize
+          ) {
+            if (!active.get(command.requestId)) break;
+
+            const batch = finalRecord.events.slice(eventOffset, eventOffset + eventBatchSize);
+            const simulatedDelay = batch.reduce((total, event) => {
+              const duration =
+                event.durationMs === undefined
+                  ? 16
+                  : Math.max(12, Math.min(180, event.durationMs * 0.08));
+
+              return total + duration;
+            }, 0);
+
+            await delay(simulatedDelay);
+            current = { ...current, events: [...current.events, ...batch] };
+            await persistRecord(current, false);
+          }
+
+          if (!active.get(command.requestId)) {
+            const cancelledAt = new Date().toISOString();
+            const cancellationEvent = {
+              id: `${current.execution.id}:cancelled`,
+              executionId: current.execution.id,
+              sequence: current.events.length,
+              timestamp: cancelledAt,
+              type: 'error' as const,
+              payload: { code: 'SIMULATION_CANCELLED', retryable: false },
+            };
+
+            current = {
+              ...current,
+              execution: {
+                ...current.execution,
+                status: transitionExecution(current.execution.status, 'cancelled'),
+                completedAt: cancelledAt,
+              },
+              events: [...current.events, cancellationEvent],
+            };
+            await persistRecord(current, false);
+            completedCount += 1;
+            wasCancelled = true;
+
+            return;
+          }
+
+          current = { ...finalRecord, events: [...finalRecord.events] };
+          await persistRecord(current, false);
+          executionOwners.delete(current.execution.id);
+          completedCount += 1;
+        });
+
+        if (wasCancelled) break;
       }
 
       post({

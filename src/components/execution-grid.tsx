@@ -8,16 +8,19 @@ import {
   type PaginationState,
   type SortingState,
 } from '@tanstack/react-table';
-import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+  Combobox,
+  ComboboxChip,
+  ComboboxChips,
+  ComboboxChipsInput,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxValue,
+  useComboboxAnchor,
+} from '@/components/ui/combobox';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -113,6 +116,7 @@ function pageItems(current: number, total: number): (number | 'ellipsis')[] {
 export function ExecutionGrid({ records }: { readonly records: readonly SimulationRecord[] }) {
   const [search, setSearch] = useState('');
   const [selectedStatuses, setSelectedStatuses] = useState<ExecutionStatus[]>([]);
+  const statusComboboxAnchor = useComboboxAnchor();
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: 10,
@@ -305,67 +309,51 @@ export function ExecutionGrid({ records }: { readonly records: readonly Simulati
             ) : null}
           </div>
           <div className="w-full sm:max-w-sm">
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  className="h-auto min-h-10 w-full justify-between gap-2 px-3 py-2 sm:max-w-sm"
-                  aria-label="Filter executions by status"
-                >
-                  <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-                    {selectedStatuses.length ? (
-                      selectedStatuses.map((status) => (
-                        <Badge key={status} variant="secondary" className="gap-1">
-                          {status.replaceAll('_', ' ')}
-                        </Badge>
-                      ))
-                    ) : (
-                      <span className="text-muted-foreground">All statuses</span>
-                    )}
-                    <span className="px-1 text-muted-foreground">Add status…</span>
-                  </span>
-                  <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent
-                align="start"
-                className="w-[var(--radix-popover-trigger-width)] min-w-56 p-0"
+            <Combobox
+              multiple
+              autoHighlight
+              items={EXECUTION_STATUSES}
+              value={selectedStatuses}
+              onValueChange={(values) => {
+                setSelectedStatuses(values as ExecutionStatus[]);
+                setPagination((current) => ({ ...current, pageIndex: 0 }));
+              }}
+            >
+              <ComboboxChips
+                ref={statusComboboxAnchor}
+                className="min-h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs"
+                aria-label="Filter executions by status"
               >
-                <Command>
-                  <CommandInput placeholder="Search statuses…" />
-                  <CommandList>
-                    <CommandEmpty>No matching statuses.</CommandEmpty>
-                    <CommandGroup>
-                      {EXECUTION_STATUSES.map((status) => {
-                        const selected = selectedStatuses.includes(status);
-
-                        return (
-                          <CommandItem
-                            key={status}
-                            value={status}
-                            onSelect={() => {
-                              setSelectedStatuses((current) =>
-                                selected
-                                  ? current.filter((item) => item !== status)
-                                  : [...current, status],
-                              );
-                              setPagination((current) => ({ ...current, pageIndex: 0 }));
-                            }}
-                          >
-                            <Check
-                              className={
-                                selected ? 'mr-2 size-4 opacity-100' : 'mr-2 size-4 opacity-0'
-                              }
-                            />
-                            {status.replaceAll('_', ' ')}
-                          </CommandItem>
-                        );
-                      })}
-                    </CommandGroup>
-                  </CommandList>
-                </Command>
-              </PopoverContent>
-            </Popover>
+                <ComboboxValue>
+                  {(values) => (
+                    <>
+                      {values.map((status: string) => (
+                        <ComboboxChip
+                          key={status}
+                          aria-label={`Remove ${status.replaceAll('_', ' ')} filter`}
+                        >
+                          {status.replaceAll('_', ' ')}
+                        </ComboboxChip>
+                      ))}
+                      <ComboboxChipsInput
+                        placeholder={values.length === 0 ? 'Filter by status…' : 'Add status…'}
+                        aria-label="Add status filter"
+                      />
+                    </>
+                  )}
+                </ComboboxValue>
+              </ComboboxChips>
+              <ComboboxContent anchor={statusComboboxAnchor}>
+                <ComboboxEmpty>No matching statuses.</ComboboxEmpty>
+                <ComboboxList>
+                  {(status) => (
+                    <ComboboxItem key={status} value={status}>
+                      {status.replaceAll('_', ' ')}
+                    </ComboboxItem>
+                  )}
+                </ComboboxList>
+              </ComboboxContent>
+            </Combobox>
             {selectedStatuses.length > 0 ? (
               <Button
                 type="button"

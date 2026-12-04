@@ -6,12 +6,14 @@ import {
   Activity,
   ArrowDownUp,
   Bot,
+  CheckCircle2,
+  GitBranch,
   GitCompareArrows,
-  Search,
-  ShieldCheck,
-  Workflow,
   Play,
   RefreshCw,
+  Search,
+  ShieldCheck,
+  Wrench,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -33,6 +35,47 @@ import { SimulationWorkerClient } from '@/runtime/worker-client';
 import { analysePopulation, wilsonInterval } from '@/runtime/statistics';
 
 type StatusFilter = 'all' | 'completed' | 'failed' | 'waiting_approval' | 'running';
+
+type SimulationPreset = 'healthy' | 'resilience' | 'human-control';
+
+const simulationPresets: {
+  id: SimulationPreset;
+  label: string;
+  description: string;
+  failureProbability: number;
+  approvalProbability: number;
+  maxRetries: number;
+  icon: typeof CheckCircle2;
+}[] = [
+  {
+    id: 'healthy',
+    label: 'Healthy run',
+    description: 'Low tool failure, no approval gate. See the normal execution path.',
+    failureProbability: 2,
+    approvalProbability: 0,
+    maxRetries: 1,
+    icon: CheckCircle2,
+  },
+  {
+    id: 'resilience',
+    label: 'Tool resilience',
+    description: 'More tool failures and retries. See recovery and exhausted retry paths.',
+    failureProbability: 30,
+    approvalProbability: 0,
+    maxRetries: 3,
+    icon: Wrench,
+  },
+  {
+    id: 'human-control',
+    label: 'Human approval',
+    description:
+      'Frequent approval requests. Resolve one in the inspector and watch its status update.',
+    failureProbability: 8,
+    approvalProbability: 65,
+    maxRetries: 2,
+    icon: GitBranch,
+  },
+];
 
 function durationLabel(record: SimulationRecord): string {
   if (!record.execution.completedAt) {
@@ -98,6 +141,16 @@ export function ExecutionExplorer() {
   useEffect(() => {
     settingsRef.current = { failureProbability, approvalProbability, maxRetries, seed, inputText };
   }, [approvalProbability, failureProbability, inputText, maxRetries, seed]);
+
+  const applyPreset = (preset: SimulationPreset): void => {
+    const selected = simulationPresets.find((item) => item.id === preset);
+
+    if (!selected) return;
+
+    setFailureProbability(selected.failureProbability);
+    setApprovalProbability(selected.approvalProbability);
+    setMaxRetries(selected.maxRetries);
+  };
 
   const refresh = useCallback(async (): Promise<SimulationRecord[]> => {
     const next = await indexedDbExecutionRepository.list();
@@ -286,15 +339,6 @@ export function ExecutionExplorer() {
                 <GitCompareArrows className="size-4" /> Comparisons
               </Link>
             </Button>
-            <Button
-              asChild
-              variant="ghost"
-              className="w-full justify-start gap-3 text-muted-foreground"
-            >
-              <Link href="/scenarios">
-                <Workflow className="size-4" /> Scenarios
-              </Link>
-            </Button>
           </nav>
         </div>
         <Separator />
@@ -329,8 +373,13 @@ export function ExecutionExplorer() {
                 Observability / Execution log
               </p>
               <h1 className="mt-1 text-2xl font-semibold tracking-tight">Executions</h1>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Inspect generated agent runs, tool activity and failures.
+              <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+                Each row is one simulated attempt at your task. Open a run to inspect the decisions,
+                tool calls, retries and approval steps that produced its outcome.
+              </p>
+              <p className="mt-2 text-xs text-muted-foreground">
+                An execution is one attempt by the simulated agent to complete the task. Run several
+                to see how failures, retries and approvals change the results.
               </p>
             </div>
             <div className="flex gap-2">
@@ -343,13 +392,50 @@ export function ExecutionExplorer() {
                 onClick={() => startSimulation(executionCount)}
                 disabled={busy || !inputText.trim()}
               >
-                <Play className="mr-2 size-4" /> Run {executionCount} simulations
+                <Play className="mr-2 size-4" /> Run {executionCount} runs
               </Button>
             </div>
           </section>
 
           <Card className="py-4">
             <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <div>
+                  <h2 className="text-sm font-semibold">Start with a behaviour preset</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Presets change the controls below. You can adjust every value before running.
+                  </p>
+                </div>
+                <div className="grid gap-2 md:grid-cols-3">
+                  {simulationPresets.map((preset) => {
+                    const Icon = preset.icon;
+                    const selected =
+                      failureProbability === preset.failureProbability &&
+                      approvalProbability === preset.approvalProbability &&
+                      maxRetries === preset.maxRetries;
+
+                    return (
+                      <Button
+                        key={preset.id}
+                        type="button"
+                        variant="outline"
+                        onClick={() => applyPreset(preset.id)}
+                        aria-pressed={selected}
+                        className="h-auto min-h-24 w-full items-start justify-start gap-3 p-3 text-left whitespace-normal aria-pressed:border-primary aria-pressed:bg-muted/50"
+                      >
+                        <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 space-y-1">
+                          <span className="block text-sm font-medium">{preset.label}</span>
+                          <span className="block text-xs leading-relaxed text-muted-foreground">
+                            {preset.description}
+                          </span>
+                        </span>
+                      </Button>
+                    );
+                  })}
+                </div>
+              </div>
+              <Separator />
               <label htmlFor="agent-task" className="block space-y-2 text-xs">
                 <span className="font-medium">Agent task</span>
                 <Input
@@ -441,24 +527,31 @@ export function ExecutionExplorer() {
                   />
                 </label>
               </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                <span className="font-medium text-foreground">What these controls mean:</span> Tool
+                failure probability is sampled for each tool attempt; approval probability is
+                sampled once per execution. Neither guarantees an exact percentage in a small batch.
+                Maximum retries counts additional attempts after a failed tool call. Reusing the
+                same seed and configuration reproduces the same logical run sequence.
+              </p>
             </CardContent>
           </Card>
 
           <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {[
-              ['Executions', String(statistics.sampleSize), 'Persisted local runs'],
+              ['Executions', String(statistics.sampleSize), 'Saved simulated attempts'],
               [
                 'Completed',
                 `${statistics.completed}/${statistics.sampleSize}`,
-                'Successful terminal runs',
+                'Reached a completed state',
               ],
-              ['Failed', String(statistics.failed), 'Runs ending in failure'],
+              ['Failed', String(statistics.failed), 'Ended before producing a result'],
               [
                 'Median duration',
                 statistics.medianDurationMs
                   ? `${(statistics.medianDurationMs / 1000).toFixed(2)}s`
                   : '—',
-                'Terminal runs only',
+                'Completed, failed or cancelled runs',
               ],
             ].map(([label, value, detail]) => (
               <Card key={label} className="py-4">
@@ -476,7 +569,8 @@ export function ExecutionExplorer() {
               <div>
                 <h2 className="text-sm font-semibold">Execution explorer</h2>
                 <p className="text-xs text-muted-foreground">
-                  Search and filter persisted execution records.
+                  Select an execution ID to open its trace. Search matches IDs, event types and
+                  recorded tool payloads.
                 </p>
               </div>
               <div className="flex gap-2">
@@ -606,9 +700,37 @@ export function ExecutionExplorer() {
                 <span>Local data · This browser only</span>
               </div>
             </Card>
+            <details className="rounded-lg border bg-card/40 px-4 py-3 text-xs">
+              <summary className="cursor-pointer font-medium text-foreground">
+                How to read an execution
+              </summary>
+              <div className="mt-3 grid gap-3 text-muted-foreground sm:grid-cols-2 lg:grid-cols-4">
+                <p>
+                  <span className="font-medium text-foreground">Status</span>
+                  <br />
+                  Where the run is in its lifecycle: running, waiting for approval, completed or
+                  failed.
+                </p>
+                <p>
+                  <span className="font-medium text-foreground">Duration</span>
+                  <br />
+                  Elapsed time for finished runs; active runs show their current state instead.
+                </p>
+                <p>
+                  <span className="font-medium text-foreground">Activity</span>
+                  <br />
+                  Tool calls are actions requested from tools. Events are all recorded steps,
+                  including inputs, planning and results.
+                </p>
+                <p>
+                  <span className="font-medium text-foreground">Outcome</span>
+                  <br />A short explanation of how the run ended or what it is waiting for.
+                </p>
+              </div>
+            </details>
           </section>
           <section className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-xs text-muted-foreground">
-            <span>Simulation engine v1.0.0 · Seeded stochastic behaviour</span>
+            <span>Local simulation · Seeded, reproducible behaviour · Not live LLM inference</span>
             <span>
               Completion {(statistics.completionRate * 100).toFixed(1)}% · 95% Wilson CI{' '}
               {(completionLower * 100).toFixed(0)}–{(completionUpper * 100).toFixed(0)}% · Mean{' '}

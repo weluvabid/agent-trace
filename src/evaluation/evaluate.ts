@@ -18,6 +18,7 @@ export interface EvaluationContext {
 }
 
 export const EVALUATOR_VERSION = 'deterministic-v1';
+export const MAX_EVALUATION_ASSERTIONS = 25;
 
 function canonicalValue(value: unknown): string {
   if (Array.isArray(value)) {
@@ -218,6 +219,12 @@ export function evaluateExecution(
 
   if (!Array.isArray(suite.assertions) || suite.assertions.length === 0) {
     throw new InvalidEvaluationInputError('Evaluation suite must contain at least one assertion.');
+  }
+
+  if (suite.assertions.length > MAX_EVALUATION_ASSERTIONS) {
+    throw new InvalidEvaluationInputError(
+      `Evaluation suite cannot contain more than ${MAX_EVALUATION_ASSERTIONS} assertions.`,
+    );
   }
 
   if (events.some((event) => event.executionId !== executionId)) {

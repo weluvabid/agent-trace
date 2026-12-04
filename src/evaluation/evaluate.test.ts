@@ -136,3 +136,17 @@ it('rejects evaluation of an execution that is not terminal', () => {
     }),
   ).toThrow(InvalidEvaluationInputError);
 });
+
+it('rejects evaluation suites that exceed the assertion limit', () => {
+  const suite: EvaluationSuite = {
+    id: 'suite_too_large',
+    version: 1,
+    name: 'Oversized suite',
+    assertions: Array.from({ length: 26 }, () => ({
+      type: 'required_event' as const,
+      event: 'output' as const,
+    })),
+  };
+
+  expect(() => evaluateExecution('ex_1', suite, events, 1200)).toThrow(InvalidEvaluationInputError);
+});

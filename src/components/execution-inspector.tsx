@@ -416,14 +416,14 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                       header={
                         <div
                           className={`flex min-w-0 items-center gap-3 rounded-md transition-colors ${
-                            selected ? "text-foreground" : "text-muted-foreground"
+                            selected ? 'text-foreground' : 'text-muted-foreground'
                           }`}
                         >
                           <span
                             className={`flex size-8 shrink-0 items-center justify-center rounded-md border ${
-                              event.type === "error"
-                                ? "border-destructive/30 text-destructive"
-                                : "border-border bg-background"
+                              event.type === 'error'
+                                ? 'border-destructive/30 text-destructive'
+                                : 'border-border bg-background'
                             }`}
                             aria-hidden="true"
                           >
@@ -432,7 +432,8 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                           <span className="flex min-w-0 flex-1 flex-col gap-1">
                             <span className="flex min-w-0 items-center gap-2">
                               <span className="truncate text-sm font-medium">
-                                {title}{event.type === "error" ? " — Failed" : ""}
+                                {title}
+                                {event.type === 'error' ? ' — Failed' : ''}
                               </span>
                               <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
                                 #{event.sequence}
@@ -505,7 +506,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
               <div key={`${gap.fromSequence}-${gap.toSequence}`} className="flex gap-2 text-xs">
                 <Clock3 className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
                 <span>
-                  Missing sequence range{" "}
+                  Missing sequence range{' '}
                   <span className="font-mono">
                     {gap.fromSequence}–{gap.toSequence}
                   </span>
@@ -534,7 +535,6 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
           </CardContent>
         </Card>
       </section>
-
     </main>
   );
 }

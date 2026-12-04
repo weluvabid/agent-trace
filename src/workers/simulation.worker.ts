@@ -12,6 +12,7 @@ import { simulateExecution } from '../runtime/simulator';
 const scope = self as DedicatedWorkerGlobalScope;
 const active = new Map<string, boolean>();
 const executionOwners = new Map<string, string>();
+const activeRecords = new Map<string, SimulationRecord>();
 const workspaceChannel = new BroadcastChannel('agenttrace-workspace');
 
 function post(message: RuntimeMessage): void {
@@ -36,13 +37,67 @@ function delay(milliseconds: number): Promise<void> {
 }
 
 async function persistRecord(record: SimulationRecord, insert: boolean): Promise<void> {
+  const ownerRequestId = executionOwners.get(record.execution.id);
+  const persisted: SimulationRecord =
+    record.execution.status === 'running'
+      ? {
+          ...record,
+          workerLease: {
+            requestId: ownerRequestId ?? 'unknown',
+            heartbeatAt: new Date().toISOString(),
+          },
+        }
+      : (() => {
+          const { workerLease: _workerLease, ...terminalRecord } = record;
+
+          return terminalRecord;
+        })();
+
   if (insert) {
-    await indexedDbExecutionRepository.insert(record);
+    await indexedDbExecutionRepository.insert(persisted);
   } else {
-    await indexedDbExecutionRepository.update(record);
+    await indexedDbExecutionRepository.update(persisted);
   }
 
-  publishRecord(record);
+  if (persisted.execution.status === 'running') {
+    if (ownerRequestId) activeRecords.set(ownerRequestId, persisted);
+  } else if (ownerRequestId) {
+    activeRecords.delete(ownerRequestId);
+  }
+
+  publishRecord(persisted);
+}
+
+async function failInterruptedRecord(requestId: string, cause: unknown): Promise<void> {
+  const record = activeRecords.get(requestId);
+
+  if (!record || record.execution.status !== 'running') return;
+
+  const completedAt = new Date().toISOString();
+  const event = {
+    id: `${record.execution.id}:worker-error:${requestId}`,
+    executionId: record.execution.id,
+    sequence: record.events.length,
+    timestamp: completedAt,
+    type: 'error' as const,
+    payload: {
+      code: 'WORKER_EXECUTION_FAILED',
+      retryable: true,
+      message:
+        cause instanceof Error ? cause.message : 'The simulation worker failed unexpectedly.',
+    },
+  };
+  const failed: SimulationRecord = {
+    ...record,
+    execution: {
+      ...record.execution,
+      status: transitionExecution(record.execution.status, 'failed'),
+      completedAt,
+    },
+    events: [...record.events, event],
+  };
+
+  await persistRecord(failed, false);
 }
 
 async function startSimulation(
@@ -51,6 +106,13 @@ async function startSimulation(
   const config = command.config ?? DEFAULT_SIMULATION_CONFIG;
   const batchSize = 4;
   const executionIds: string[] = [];
+  let completedCount = 0;
+
+  if (active.has(command.requestId)) {
+    createRequestError(command.requestId, new Error('Duplicate simulation request ID.'));
+
+    return;
+  }
 
   active.set(command.requestId, true);
 
@@ -150,15 +212,21 @@ async function startSimulation(
             events: [...current.events, cancellationEvent],
           };
           await persistRecord(current, false);
+          completedCount += 1;
           break;
         }
 
         current = { ...finalRecord, events: [...finalRecord.events] };
         await persistRecord(current, false);
         executionOwners.delete(current.execution.id);
+        completedCount += 1;
       }
 
-      post({ type: 'simulation.progress', completed: end, total: config.executionCount });
+      post({
+        type: 'simulation.progress',
+        completed: completedCount,
+        total: config.executionCount,
+      });
       await delay(0);
     }
 
@@ -168,9 +236,17 @@ async function startSimulation(
       executionId: executionIds[0],
     });
   } catch (error) {
+    try {
+      await failInterruptedRecord(command.requestId, error);
+    } catch (persistenceError) {
+      createRequestError(command.requestId, persistenceError);
+    }
+
     createRequestError(command.requestId, error);
   } finally {
     active.delete(command.requestId);
+
+    activeRecords.delete(command.requestId);
 
     for (const [executionId, owner] of executionOwners) {
       if (owner === command.requestId) executionOwners.delete(executionId);
@@ -243,8 +319,16 @@ scope.onmessage = (event: MessageEvent<RuntimeCommand>) => {
   if (command.type === 'simulation.cancel') {
     const owner = executionOwners.get(command.executionId);
 
-    if (owner) active.set(owner, false);
+    if (!owner) {
+      createRequestError(
+        command.requestId,
+        new Error('Execution is no longer active or cannot be cancelled.'),
+      );
 
+      return;
+    }
+
+    active.set(owner, false);
     post({
       type: 'command.accepted',
       requestId: command.requestId,

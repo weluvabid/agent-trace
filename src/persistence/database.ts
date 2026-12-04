@@ -1,4 +1,6 @@
 import type { TraceEvent } from '../domain/model';
+import { canTransitionExecution, transitionExecution } from '../domain/state-machine';
+import { createInterruptedExecutionRecord, isWorkerLeaseStale } from './recovery';
 import type { SimulationRecord } from '../runtime/contracts';
 
 const DATABASE_NAME = 'agenttrace-workspace';
@@ -47,10 +49,13 @@ function openDatabase(): Promise<IDBDatabase> {
         }
       }
     };
-    request.onsuccess = () => resolve(request.result);
     request.onerror = () =>
       reject(request.error ?? new Error('Unable to open AgentTrace database.'));
     request.onblocked = () => reject(new Error('Database upgrade is blocked by another open tab.'));
+    request.onsuccess = () => {
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
   });
 }
 
@@ -138,18 +143,36 @@ export async function updateSimulationRecord(record: SimulationRecord): Promise<
     });
     const executionStore = transaction.objectStore(EXECUTIONS);
     const eventStore = transaction.objectStore(TRACE_EVENTS);
+    let validationError: Error | undefined;
     const request = executionStore.get(record.execution.id);
 
     request.onsuccess = () => {
       const previous = request.result as SimulationRecord | undefined;
 
       if (!previous) {
+        validationError = new Error(`Execution "${record.execution.id}" does not exist.`);
+        transaction.abort();
+
+        return;
+      }
+
+      if (
+        previous.execution.status === 'completed' ||
+        previous.execution.status === 'failed' ||
+        previous.execution.status === 'cancelled'
+      ) {
+        validationError = new Error(
+          `Execution "${record.execution.id}" is terminal and immutable.`,
+        );
         transaction.abort();
 
         return;
       }
 
       if (record.events.length < previous.events.length) {
+        validationError = new Error(
+          'Execution events are append-only; records cannot remove events.',
+        );
         transaction.abort();
 
         return;
@@ -157,16 +180,105 @@ export async function updateSimulationRecord(record: SimulationRecord): Promise<
 
       for (let index = 0; index < previous.events.length; index += 1) {
         if (JSON.stringify(previous.events[index]) !== JSON.stringify(record.events[index])) {
+          validationError = new Error(
+            'Execution events are append-only; existing events cannot be changed.',
+          );
           transaction.abort();
 
           return;
         }
       }
 
+      if (
+        record.execution.status !== previous.execution.status &&
+        !canTransitionExecution(previous.execution.status, record.execution.status)
+      ) {
+        validationError = new Error(
+          `Invalid execution transition: ${previous.execution.status} -> ${record.execution.status}.`,
+        );
+        transaction.abort();
+
+        return;
+      }
+
+      try {
+        if (record.execution.status !== previous.execution.status) {
+          transitionExecution(previous.execution.status, record.execution.status);
+        }
+      } catch (error) {
+        validationError =
+          error instanceof Error ? error : new Error('Invalid execution state transition.');
+        transaction.abort();
+
+        return;
+      }
+
       executionStore.put(record);
       appendEvents(eventStore, record.events.slice(previous.events.length));
     };
+
+    try {
+      await transactionDone(transaction);
+    } catch (error) {
+      if (validationError) throw validationError;
+
+      throw error;
+    }
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Marks executions left running by a terminated browser worker as failed.
+ * A fresh worker lease protects executions owned by another open tab.
+ */
+export async function recoverStaleExecutions(
+  now = Date.now(),
+  leaseTimeoutMs = 60_000,
+): Promise<number> {
+  const database = await openDatabase();
+  let recovered = 0;
+
+  try {
+    const transaction = database.transaction([EXECUTIONS, TRACE_EVENTS], 'readwrite', {
+      durability: 'strict',
+    });
+    const executionStore = transaction.objectStore(EXECUTIONS);
+    const eventStore = transaction.objectStore(TRACE_EVENTS);
+    const request = executionStore.openCursor();
+
+    request.onsuccess = () => {
+      const cursor = request.result;
+
+      if (!cursor) return;
+
+      const record = cursor.value as SimulationRecord;
+
+      if (
+        record.execution.status === 'running' &&
+        isWorkerLeaseStale(record.workerLease?.heartbeatAt, now, leaseTimeoutMs)
+      ) {
+        const completedAt = new Date(now).toISOString();
+        const failed = createInterruptedExecutionRecord(record, completedAt);
+        const event = failed.events[failed.events.length - 1];
+
+        cursor.update(failed);
+        eventStore.add({
+          key: eventKey(event),
+          eventId: event.id,
+          executionId: event.executionId,
+          event,
+        });
+        recovered += 1;
+      }
+
+      cursor.continue();
+    };
+
     await transactionDone(transaction);
+
+    return recovered;
   } finally {
     database.close();
   }

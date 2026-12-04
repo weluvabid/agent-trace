@@ -29,8 +29,13 @@ async function openWorkspace(): Promise<IDBDatabase> {
         }
       }
     };
-    request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('Unable to open workspace.'));
+    request.onblocked = () =>
+      reject(new Error('Workspace upgrade is blocked by another open tab.'));
+    request.onsuccess = () => {
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
   });
 }
 

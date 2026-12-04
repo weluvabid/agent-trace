@@ -4,6 +4,7 @@ import {
   listSimulationRecords,
   saveSimulationRecord,
   updateSimulationRecord,
+  recoverStaleExecutions,
 } from './database';
 
 export interface ExecutionRepository {
@@ -14,7 +15,11 @@ export interface ExecutionRepository {
 }
 
 export const indexedDbExecutionRepository: ExecutionRepository = {
-  list: listSimulationRecords,
+  list: async () => {
+    await recoverStaleExecutions();
+
+    return listSimulationRecords();
+  },
   get: getSimulationRecord,
   insert: saveSimulationRecord,
   update: updateSimulationRecord,

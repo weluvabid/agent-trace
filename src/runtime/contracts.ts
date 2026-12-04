@@ -37,6 +37,8 @@ export const DEFAULT_SIMULATION_CONFIG: SimulationConfig = Object.freeze({
 
 export interface SimulationRecord {
   readonly execution: Execution;
+  /** Present only while a worker owns a running execution. Refreshed on every durable checkpoint. */
+  readonly workerLease?: { readonly requestId: string; readonly heartbeatAt: string };
   readonly events: readonly TraceEvent[];
   readonly seed: number;
   readonly algorithmVersion: string;

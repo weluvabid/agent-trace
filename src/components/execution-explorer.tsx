@@ -31,6 +31,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { indexedDbExecutionRepository } from '@/persistence/repository';
+import { recoverStaleExecutions } from '@/persistence/database';
 import { DEFAULT_SIMULATION_CONFIG } from '@/runtime/contracts';
 import type { RuntimeMessage, SimulationRecord } from '@/runtime/contracts';
 import { SimulationWorkerClient } from '@/runtime/worker-client';
@@ -263,7 +264,22 @@ export function ExecutionExplorer() {
       setError(cause instanceof Error ? cause.message : 'Unable to initialize local workspace.');
     });
 
+    const recoveryInterval = window.setInterval(() => {
+      recoverStaleExecutions()
+        .then((recovered) => {
+          if (recovered > 0) return refresh();
+
+          return undefined;
+        })
+        .catch((cause: unknown) => {
+          setError(
+            cause instanceof Error ? cause.message : 'Unable to recover interrupted executions.',
+          );
+        });
+    }, 15_000);
+
     return () => {
+      window.clearInterval(recoveryInterval);
       unsubscribe();
       channel.close();
       worker.dispose();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateExecution } from './evaluate';
+import { evaluateExecution, InvalidEvaluationInputError } from './evaluate';
 import type { EvaluationSuite, TraceEvent } from '../domain/model';
 
 const events: TraceEvent[] = [
@@ -51,4 +51,41 @@ describe('deterministic evaluation', () => {
     expect(result.passed).toBe(false);
     expect(result.assertions[0]?.actual).toBe('Missing');
   });
+});
+
+it('rejects invalid execution durations instead of producing misleading results', () => {
+  const suite: EvaluationSuite = {
+    id: 'suite_duration',
+    version: 1,
+    name: 'Duration validation',
+    assertions: [{ type: 'max_duration', milliseconds: 1000 }],
+  };
+
+  expect(() => evaluateExecution('ex_1', suite, events, Number.NaN)).toThrow(
+    InvalidEvaluationInputError,
+  );
+});
+
+it('treats malformed tool payloads as absent evidence', () => {
+  const suite: EvaluationSuite = {
+    id: 'suite_payload',
+    version: 1,
+    name: 'Payload validation',
+    assertions: [{ type: 'required_tool', tool: 'search_knowledge_base' }],
+  };
+  const malformedEvents: TraceEvent[] = [
+    {
+      id: 'malformed',
+      executionId: 'ex_1',
+      sequence: 0,
+      timestamp: '2026-12-04T10:00:00Z',
+      type: 'tool_call',
+      payload: null,
+    },
+  ];
+
+  const result = evaluateExecution('ex_1', suite, malformedEvents, 100);
+
+  expect(result.passed).toBe(false);
+  expect(result.assertions[0]?.actual).toBe('No tools called');
 });

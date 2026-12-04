@@ -1,3 +1,4 @@
+import { TRACE_EVENT_TYPES } from '../domain/model';
 import type {
   Assertion,
   AssertionResult,
@@ -13,17 +14,49 @@ export class InvalidAssertionError extends Error {
   }
 }
 
+export class InvalidEvaluationInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidEvaluationInputError';
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function payloadString(payload: unknown, key: string): string | undefined {
+  if (!isRecord(payload)) {
+    return undefined;
+  }
+
+  const value = payload[key];
+
+  return typeof value === 'string' ? value : undefined;
+}
+
 function isValidAssertion(assertion: Assertion): boolean {
+  if (!isRecord(assertion) || typeof assertion.type !== 'string') {
+    return false;
+  }
+
   switch (assertion.type) {
     case 'required_tool':
     case 'forbidden_tool':
-      return assertion.tool.trim().length > 0;
+      return typeof assertion.tool === 'string' && assertion.tool.trim().length > 0;
     case 'max_duration':
-      return Number.isFinite(assertion.milliseconds) && assertion.milliseconds >= 0;
+      return (
+        typeof assertion.milliseconds === 'number' &&
+        Number.isFinite(assertion.milliseconds) &&
+        assertion.milliseconds >= 0
+      );
     case 'required_event':
-      return true;
+      return (
+        typeof assertion.event === 'string' &&
+        TRACE_EVENT_TYPES.includes(assertion.event as (typeof TRACE_EVENT_TYPES)[number])
+      );
     case 'output_contains':
-      return assertion.value.length > 0;
+      return typeof assertion.value === 'string' && assertion.value.length > 0;
     default:
       return false;
   }
@@ -42,7 +75,8 @@ function evaluateAssertion(
     case 'required_tool': {
       const actual = events
         .filter((event) => event.type === 'tool_call')
-        .map((event) => String((event.payload as { tool?: unknown }).tool ?? ''));
+        .map((event) => payloadString(event.payload, 'tool'))
+        .filter((tool): tool is string => tool !== undefined);
       const passed = actual.includes(assertion.tool);
 
       return {
@@ -55,7 +89,8 @@ function evaluateAssertion(
     case 'forbidden_tool': {
       const actual = events
         .filter((event) => event.type === 'tool_call')
-        .map((event) => String((event.payload as { tool?: unknown }).tool ?? ''));
+        .map((event) => payloadString(event.payload, 'tool'))
+        .filter((tool): tool is string => tool !== undefined);
       const passed = !actual.includes(assertion.tool);
 
       return {
@@ -88,8 +123,9 @@ function evaluateAssertion(
     case 'output_contains': {
       const output = events
         .filter((event) => event.type === 'output')
-        .map((event) => String((event.payload as { text?: unknown }).text ?? ''))
-        .join('\n');
+        .map((event) => payloadString(event.payload, 'text'))
+        .filter((text): text is string => text !== undefined)
+        .join('\\n');
       const passed = output.includes(assertion.value);
 
       return { assertion, passed, expected: assertion.value, actual: output || 'No output event' };
@@ -104,6 +140,35 @@ export function evaluateExecution(
   durationMs: number,
   evaluatedAt = new Date().toISOString(),
 ): EvaluationResult {
+  if (!Number.isFinite(durationMs) || durationMs < 0) {
+    throw new InvalidEvaluationInputError(
+      'Execution duration must be a finite, non-negative number.',
+    );
+  }
+
+  if (
+    !suite.id.trim() ||
+    !suite.name.trim() ||
+    !Number.isSafeInteger(suite.version) ||
+    suite.version < 1
+  ) {
+    throw new InvalidEvaluationInputError('Evaluation suite identity and version are invalid.');
+  }
+
+  if (!Array.isArray(suite.assertions) || suite.assertions.length === 0) {
+    throw new InvalidEvaluationInputError('Evaluation suite must contain at least one assertion.');
+  }
+
+  if (events.some((event) => event.executionId !== executionId)) {
+    throw new InvalidEvaluationInputError(
+      'Every trace event must belong to the evaluated execution.',
+    );
+  }
+
+  if (!Number.isFinite(Date.parse(evaluatedAt))) {
+    throw new InvalidEvaluationInputError('Evaluation timestamp must be a valid date.');
+  }
+
   const assertions = suite.assertions.map((assertion) =>
     evaluateAssertion(assertion, events, durationMs),
   );

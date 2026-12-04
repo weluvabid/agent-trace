@@ -38,7 +38,6 @@ out/
 !.vscode/settings.json
 
 # Next.js
-.next/
 next-env.d.ts
 
 # Test artifacts

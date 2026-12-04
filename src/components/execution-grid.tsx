@@ -52,6 +52,7 @@ import { DataGridColumnHeader } from '@/components/reui/data-grid/data-grid-colu
 import { DataGridTable } from '@/components/reui/data-grid/data-grid-table';
 import type { SimulationRecord } from '@/runtime/contracts';
 import { searchExecution } from './execution-filters';
+import { formatExecutionStatus } from '@/lib/observability-labels';
 
 interface ExecutionGridRow {
   readonly id: string;
@@ -186,7 +187,7 @@ export function ExecutionGrid({ records }: { readonly records: readonly Simulati
         header: ({ column }) => <DataGridColumnHeader title="Status" column={column} />,
         cell: ({ row }) => (
           <Badge variant={statusVariant(row.original.status)}>
-            {row.original.status.replaceAll('_', ' ')}
+            {formatExecutionStatus(row.original.status)}
           </Badge>
         ),
         size: 150,
@@ -330,9 +331,9 @@ export function ExecutionGrid({ records }: { readonly records: readonly Simulati
                       {values.map((status: string) => (
                         <ComboboxChip
                           key={status}
-                          aria-label={`Remove ${status.replaceAll('_', ' ')} filter`}
+                          aria-label={`Remove ${formatExecutionStatus(status)} filter`}
                         >
-                          {status.replaceAll('_', ' ')}
+                          {formatExecutionStatus(status)}
                         </ComboboxChip>
                       ))}
                       <ComboboxChipsInput
@@ -348,7 +349,7 @@ export function ExecutionGrid({ records }: { readonly records: readonly Simulati
                 <ComboboxList>
                   {(status) => (
                     <ComboboxItem key={status} value={status}>
-                      {status.replaceAll('_', ' ')}
+                      {formatExecutionStatus(status)}
                     </ComboboxItem>
                   )}
                 </ComboboxList>

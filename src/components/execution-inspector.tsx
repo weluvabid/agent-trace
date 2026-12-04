@@ -12,14 +12,18 @@ import type { Execution, ReconstructedTrace, TraceEvent } from '@/domain/model';
 import { SimulationWorkerClient } from '@/runtime/worker-client';
 import { indexedDbExecutionRepository } from '@/persistence/repository';
 import { reconstructTrace } from '@/trace-engine/reconstruct';
+import {
+  formatDecision,
+  formatExecutionStatus,
+  formatRequestedAction,
+  formatToolName,
+  formatTraceEventType,
+  formatTraceIssue,
+} from '@/lib/observability-labels';
 
 interface ExecutionInspectorProps {
   readonly scenario: ExecutionViewModel;
   readonly trace: ReconstructedTrace;
-}
-
-function formatEventType(type: TraceEvent['type']): string {
-  return type.replaceAll('_', ' ');
 }
 
 function formatTimestamp(timestamp: string): string {
@@ -46,7 +50,7 @@ function eventSummary(event: TraceEvent): string {
   }
 
   if ('tool' in payload && typeof payload.tool === 'string') {
-    return payload.tool;
+    return formatToolName(payload.tool);
   }
 
   if ('text' in payload && typeof payload.text === 'string') {
@@ -58,11 +62,11 @@ function eventSummary(event: TraceEvent): string {
   }
 
   if ('decision' in payload && typeof payload.decision === 'string') {
-    return payload.decision;
+    return formatDecision(payload.decision);
   }
 
   if ('requestedAction' in payload && typeof payload.requestedAction === 'string') {
-    return payload.requestedAction;
+    return formatRequestedAction(payload.requestedAction);
   }
 
   return `${Object.keys(payload).length} payload field${Object.keys(payload).length === 1 ? '' : 's'}`;
@@ -224,7 +228,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
     <main className="mx-auto max-w-[1600px] space-y-5 p-4 sm:p-6">
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          ['Status', execution.status.replaceAll('_', ' ')],
+          ['Status', formatExecutionStatus(execution.status)],
           [
             'Duration',
             durationMs === undefined
@@ -251,7 +255,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-sm">Human approval</CardTitle>
               <Badge variant={execution.status === 'waiting_approval' ? 'outline' : 'secondary'}>
-                {execution.status.replaceAll('_', ' ')}
+                {formatExecutionStatus(execution.status)}
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground">
@@ -350,7 +354,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                       >
                         <span className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-medium capitalize">
-                            {formatEventType(event.type)}
+                            {formatTraceEventType(event.type)}
                           </span>
                           {event.type === 'error' ? (
                             <Badge variant="destructive" className="text-[10px]">
@@ -399,7 +403,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                   <div className="mb-3 flex min-w-0 items-center gap-2">
                     <CircleDot className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="truncate text-sm font-medium capitalize">
-                      {formatEventType(selectedEvent.type)}
+                      {formatTraceEventType(selectedEvent.type)}
                     </span>
                     <span className="ml-auto truncate font-mono text-[10px] text-muted-foreground">
                       {selectedEvent.id}
@@ -421,6 +425,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                     </TabsContent>
                     <TabsContent value="metadata" className="mt-3 space-y-3 text-xs">
                       {[
+                        ['Event type', selectedEvent.type],
                         ['Event ID', selectedEvent.id],
                         ['Execution ID', selectedEvent.executionId],
                         ['Sequence', String(selectedEvent.sequence)],
@@ -517,7 +522,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                 >
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
                   <span className="min-w-0">
-                    <span className="font-medium">{issue.code.replaceAll('_', ' ')}</span>
+                    <span className="font-medium">{formatTraceIssue(issue.code)}</span>
                     <span className="mt-0.5 block break-words text-muted-foreground">
                       {issue.detail}
                     </span>

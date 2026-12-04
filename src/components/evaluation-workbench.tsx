@@ -78,6 +78,15 @@ import {
 } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
+import {
+  formatAssertionType,
+  formatExecutionStatus,
+  formatToolName,
+  formatTraceEventType,
+  parseToolEvidence,
+  TOOL_PRESENTATION,
+} from '@/lib/observability-labels';
 import type { ExecutionViewModel, SimulationRecord } from '@/runtime/contracts';
 import { indexedDbExecutionRepository } from '@/persistence/repository';
 import { addWorkspaceRecord, listWorkspaceRecords } from '@/persistence/workspace';
@@ -146,9 +155,9 @@ function assertionValue(assertion: Assertion): string {
   switch (assertion.type) {
     case 'required_tool':
     case 'forbidden_tool':
-      return assertion.tool;
+      return formatToolName(assertion.tool);
     case 'required_event':
-      return assertion.event;
+      return formatTraceEventType(assertion.event);
     case 'max_duration':
       return `${assertion.milliseconds} ms`;
     case 'output_contains':
@@ -862,7 +871,7 @@ export function EvaluationWorkbench() {
                     <SelectContent>
                       {records.map((item) => (
                         <SelectItem key={item.execution.id} value={item.execution.id}>
-                          {item.execution.id} · {item.execution.status.replaceAll('_', ' ')}
+                          {item.execution.id} · {formatExecutionStatus(item.execution.status)}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -876,10 +885,11 @@ export function EvaluationWorkbench() {
                     {evaluationMode === 'inspect' ? 'Recorded execution' : scenario.title}
                   </span>
                   <Badge variant="outline">
-                    {(evaluationMode === 'inspect'
-                      ? (activeResult?.executionStatus ?? scenario.execution.status)
-                      : scenario.execution.status
-                    ).replaceAll('_', ' ')}
+                    {formatExecutionStatus(
+                      evaluationMode === 'inspect'
+                        ? (activeResult?.executionStatus ?? scenario.execution.status)
+                        : scenario.execution.status,
+                    )}
                   </Badge>
                 </div>
                 <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
@@ -948,7 +958,9 @@ export function EvaluationWorkbench() {
                           className="flex min-w-0 items-start gap-2 rounded-md border px-3 py-2"
                         >
                           <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="break-all font-mono text-xs">{assertion.type}</span>
+                          <span className="min-w-0 text-xs font-medium">
+                            {formatAssertionType(assertion.type)}
+                          </span>
                           <span className="ml-auto min-w-0 break-words text-right text-xs text-muted-foreground">
                             {assertionValue(assertion)}
                           </span>
@@ -1022,33 +1034,170 @@ export function EvaluationWorkbench() {
                   </div>
 
                   <div className="space-y-2">
-                    {activeResult.assertions.map((item, index) => (
-                      <div key={`${activeResult.id}:${index}`} className="rounded-lg border p-3">
-                        <div className="flex min-w-0 items-center gap-2">
-                          {item.passed ? (
-                            <Check className="size-4 shrink-0 text-emerald-400" />
-                          ) : (
-                            <X className="size-4 shrink-0 text-red-400" />
-                          )}
-                          <span className="min-w-0 break-all font-mono text-xs">
-                            {item.assertion.type}
-                          </span>
-                          <Badge variant="outline" className="ml-auto shrink-0">
-                            {item.passed ? 'Pass' : 'Fail'}
-                          </Badge>
-                        </div>
-                        <div className="mt-2 grid min-w-0 gap-2 text-xs sm:grid-cols-2">
-                          <div className="min-w-0">
-                            <p className="text-muted-foreground">Expected</p>
-                            <p className="mt-0.5 break-words">{item.expected}</p>
+                    {activeResult.assertions.map((item, index) => {
+                      const expectedTools = parseToolEvidence(item.expected);
+                      const observedTools = parseToolEvidence(item.actual);
+
+                      return (
+                        <div key={`${activeResult.id}:${index}`} className="rounded-lg border p-3">
+                          <div className="flex min-w-0 items-center gap-2">
+                            {item.passed ? (
+                              <Check className="size-4 shrink-0 text-emerald-400" />
+                            ) : (
+                              <X className="size-4 shrink-0 text-red-400" />
+                            )}
+                            <span className="min-w-0 break-all font-mono text-xs">
+                              {formatAssertionType(item.assertion.type)}
+                            </span>
+                            <Badge variant="outline" className="ml-auto shrink-0">
+                              {item.passed ? 'Pass' : 'Fail'}
+                            </Badge>
                           </div>
-                          <div className="min-w-0">
-                            <p className="text-muted-foreground">Observed</p>
-                            <p className="mt-0.5 break-words">{item.actual}</p>
+                          <div className="mt-2 grid min-w-0 gap-2 text-xs sm:grid-cols-2">
+                            <div className="min-w-0">
+                              <p className="text-muted-foreground">Expected</p>
+                              {expectedTools.length > 0 ? (
+                                <>
+                                  <div className="mt-1 hidden flex-wrap gap-1.5 sm:flex">
+                                    {expectedTools.map((tool) => (
+                                      <Tooltip key={tool}>
+                                        <TooltipTrigger asChild>
+                                          <Badge variant="outline">{formatToolName(tool)}</Badge>
+                                        </TooltipTrigger>
+                                        <TooltipContent className="max-w-[min(90vw,28rem)]">
+                                          <p>
+                                            {
+                                              TOOL_PRESENTATION[
+                                                tool as keyof typeof TOOL_PRESENTATION
+                                              ].description
+                                            }
+                                          </p>
+                                          <p className="mt-1 font-mono text-[11px] opacity-75">
+                                            {tool}
+                                          </p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    ))}
+                                  </div>
+                                  <div className="mt-1 sm:hidden">
+                                    <Popover>
+                                      <PopoverTrigger asChild>
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="outline"
+                                          className="h-7 text-xs"
+                                        >
+                                          {expectedTools.length} expected{' '}
+                                          {expectedTools.length === 1 ? 'tool' : 'tools'}
+                                        </Button>
+                                      </PopoverTrigger>
+                                      <PopoverContent
+                                        align="start"
+                                        className="max-w-[min(90vw,20rem)]"
+                                      >
+                                        <PopoverTitle>Expected tools</PopoverTitle>
+                                        <div className="mt-2 space-y-2">
+                                          {expectedTools.map((tool) => (
+                                            <div key={tool} className="min-w-0">
+                                              <p className="text-sm font-medium">
+                                                {formatToolName(tool)}
+                                              </p>
+                                              <p className="text-xs text-muted-foreground">
+                                                {
+                                                  TOOL_PRESENTATION[
+                                                    tool as keyof typeof TOOL_PRESENTATION
+                                                  ].description
+                                                }
+                                              </p>
+                                              <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
+                                                {tool}
+                                              </p>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </PopoverContent>
+                                    </Popover>
+                                  </div>
+                                </>
+                              ) : (
+                                <p className="mt-0.5 break-words">{item.expected}</p>
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-muted-foreground">Observed</p>
+                              {observedTools.length > 0 ? (
+                                <>
+                                  <div className="mt-1 hidden flex-wrap gap-1.5 sm:flex">
+                                    {observedTools.map((tool) => (
+                                      <Tooltip key={tool}>
+                                        <TooltipTrigger asChild>
+                                          <Badge variant="outline">{formatToolName(tool)}</Badge>
+                                        </TooltipTrigger>
+                                        <TooltipContent className="max-w-[min(90vw,28rem)]">
+                                          <p>
+                                            {
+                                              TOOL_PRESENTATION[
+                                                tool as keyof typeof TOOL_PRESENTATION
+                                              ].description
+                                            }
+                                          </p>
+                                          <p className="mt-1 font-mono text-[11px] opacity-75">
+                                            {tool}
+                                          </p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    ))}
+                                  </div>
+                                  <div className="mt-1 sm:hidden">
+                                    <Popover>
+                                      <PopoverTrigger asChild>
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="outline"
+                                          className="h-7 text-xs"
+                                        >
+                                          {observedTools.length} observed{' '}
+                                          {observedTools.length === 1 ? 'tool' : 'tools'}
+                                        </Button>
+                                      </PopoverTrigger>
+                                      <PopoverContent
+                                        align="start"
+                                        className="max-w-[min(90vw,20rem)]"
+                                      >
+                                        <PopoverTitle>Observed tools</PopoverTitle>
+                                        <div className="mt-2 space-y-2">
+                                          {observedTools.map((tool) => (
+                                            <div key={tool} className="min-w-0">
+                                              <p className="text-sm font-medium">
+                                                {formatToolName(tool)}
+                                              </p>
+                                              <p className="text-xs text-muted-foreground">
+                                                {
+                                                  TOOL_PRESENTATION[
+                                                    tool as keyof typeof TOOL_PRESENTATION
+                                                  ].description
+                                                }
+                                              </p>
+                                              <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
+                                                {tool}
+                                              </p>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </PopoverContent>
+                                    </Popover>
+                                  </div>
+                                </>
+                              ) : (
+                                <p className="mt-0.5 break-words">{item.actual}</p>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </>
               ) : (
@@ -1348,7 +1497,7 @@ function AssertionEditor({
         <SelectContent>
           {assertionTypes.map((type) => (
             <SelectItem key={type} value={type}>
-              {type}
+              {formatAssertionType(type)}
             </SelectItem>
           ))}
         </SelectContent>
@@ -1364,7 +1513,7 @@ function AssertionEditor({
           <SelectContent>
             {eventTypes.map((type) => (
               <SelectItem key={type} value={type}>
-                {type}
+                {formatTraceEventType(type)}
               </SelectItem>
             ))}
           </SelectContent>

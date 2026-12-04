@@ -18,14 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Trace, TraceDescription, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
+import { CollapsibleCard } from '@/components/reui/c-collapsible-4';
 import type { ExecutionViewModel, RuntimeMessage, SimulationRecord } from '@/runtime/contracts';
 import type { Execution, ReconstructedTrace, TraceEvent } from '@/domain/model';
 import { SimulationWorkerClient } from '@/runtime/worker-client';
@@ -98,7 +91,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
   const [pendingAction, setPendingAction] = useState(false);
   const [selectedEventId, setSelectedEventId] = useState(trace.events[0]?.id ?? '');
   const [actionError, setActionError] = useState<string | null>(null);
-  const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
+  const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
 
   useEffect(() => {
     const worker = new SimulationWorkerClient();
@@ -111,6 +104,9 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
         record.events.some((event) => event.id === current)
           ? current
           : (record.events.at(-1)?.id ?? ''),
+      );
+      setExpandedEventId((current) =>
+        current && record.events.some((event) => event.id === current) ? current : null,
       );
       setPendingAction(false);
       setActionError(null);
@@ -152,11 +148,6 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
   }, [scenario.execution.id]);
 
   const currentTrace = useMemo(() => reconstructTrace({ events }), [events]);
-  const eventsById = useMemo(
-    () => new Map(currentTrace.events.map((event) => [event.id, event])),
-    [currentTrace.events],
-  );
-  const selectedEvent = eventsById.get(selectedEventId) ?? currentTrace.events[0];
   const toolCallCount = currentTrace.events.filter((event) => event.type === 'tool_call').length;
   const errorCount = currentTrace.events.filter((event) => event.type === 'error').length;
   const hasIntegrityIssues = currentTrace.issues.length > 0 || currentTrace.gaps.length > 0;
@@ -385,8 +376,8 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
         </Card>
       ) : null}
 
-      <section className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)]">
-        <Card className="min-w-0 gap-0 overflow-hidden py-0">
+      <section className="min-w-0 space-y-4">
+        <Card className="min-w-0 gap-0 overflow-visible py-0">
           <CardHeader className="border-b py-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -406,207 +397,144 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                 No valid trace events are available for this execution.
               </div>
             ) : (
-              <Trace className="min-w-0">
+              <div className="min-w-0">
                 {currentTrace.events.map((event) => {
-                  const selected = selectedEvent?.id === event.id;
+                  const open = expandedEventId === event.id;
+                  const selected = selectedEventId === event.id;
                   const summary = eventSummary(event);
+                  const title = formatTraceEventType(event.type);
 
                   return (
-                    <button
+                    <CollapsibleCard
                       key={event.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => {
+                      ariaLabel={`${title}, event ${event.sequence}`}
+                      open={open}
+                      onOpenChange={(nextOpen) => {
                         setSelectedEventId(event.id);
-
-                        if (window.matchMedia('(max-width: 1279px)').matches)
-                          setMobileDetailsOpen(true);
+                        setExpandedEventId(nextOpen ? event.id : null);
                       }}
-                      className={`block w-full min-w-0 rounded-md text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? 'bg-accent/70' : 'hover:bg-accent/40'}`}
-                    >
-                      <TraceLine
-                        status={event.type === 'error' ? 'error' : undefined}
-                        className="px-2 py-2.5"
-                      >
-                        <TraceIcon>{eventIcon(event)}</TraceIcon>
-                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span className="flex min-w-0 items-center gap-2">
-                            <TraceTitle className="min-w-0 flex-1">
-                              {formatTraceEventType(event.type)}
-                              {event.type === 'error' ? ' — Failed' : ''}
-                            </TraceTitle>
-                            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                              #{event.sequence}
-                            </span>
+                      header={
+                        <div
+                          className={`flex min-w-0 items-center gap-3 rounded-md transition-colors ${
+                            selected ? "text-foreground" : "text-muted-foreground"
+                          }`}
+                        >
+                          <span
+                            className={`flex size-8 shrink-0 items-center justify-center rounded-md border ${
+                              event.type === "error"
+                                ? "border-destructive/30 text-destructive"
+                                : "border-border bg-background"
+                            }`}
+                            aria-hidden="true"
+                          >
+                            {eventIcon(event)}
                           </span>
-                          {summary ? (
-                            <TraceDescription className="line-clamp-2 break-words text-xs">
-                              {summary}
-                            </TraceDescription>
-                          ) : null}
-                        </span>
-                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                          {formatTimestamp(event.timestamp)}
-                        </span>
-                      </TraceLine>
-                    </button>
+                          <span className="flex min-w-0 flex-1 flex-col gap-1">
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span className="truncate text-sm font-medium">
+                                {title}{event.type === "error" ? " — Failed" : ""}
+                              </span>
+                              <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                                #{event.sequence}
+                              </span>
+                            </span>
+                            {summary ? (
+                              <span className="line-clamp-2 break-words text-xs text-muted-foreground">
+                                {summary}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="hidden shrink-0 font-mono text-[10px] text-muted-foreground sm:block">
+                            {formatTimestamp(event.timestamp)}
+                          </span>
+                        </div>
+                      }
+                    >
+                      {open ? (
+                        <div className="min-w-0 space-y-4 p-4 sm:p-5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <CardTitle className="text-sm">Event inspector</CardTitle>
+                            <Badge variant="secondary" className="font-mono text-[10px]">
+                              #{event.sequence}
+                            </Badge>
+                          </div>
+                          {renderEventDetails(event)}
+                          <Separator />
+                          {renderRuntimeContext()}
+                        </div>
+                      ) : null}
+                    </CollapsibleCard>
                   );
                 })}
-              </Trace>
+              </div>
             )}
           </CardContent>
         </Card>
 
-        <div className="hidden min-w-0 space-y-4 xl:block">
-          <Card className="min-w-0 gap-0 overflow-hidden py-0">
-            <CardHeader className="border-b py-4">
-              <div className="flex items-center justify-between gap-2">
-                <CardTitle className="text-sm">Event inspector</CardTitle>
-                {selectedEvent ? (
-                  <Badge variant="secondary" className="font-mono text-[10px]">
-                    #{selectedEvent.sequence}
-                  </Badge>
-                ) : null}
-              </div>
-            </CardHeader>
-            <CardContent className="min-w-0 p-4">
-              {renderEventDetails(selectedEvent)}
-              <Separator className="my-4" />
-              {renderRuntimeContext()}
-            </CardContent>
-          </Card>
-          <Card className="gap-0 py-0">
-            <CardHeader className="border-b py-3">
-              <div className="flex items-center justify-between gap-2">
-                <CardTitle className="text-sm">Trace integrity</CardTitle>
-                {hasIntegrityIssues ? (
-                  <Badge variant="destructive" className="text-[10px]">
-                    Attention required
-                  </Badge>
-                ) : (
-                  <Badge variant="outline" className="border-emerald-900/70 text-emerald-400">
-                    <CheckCircle2 className="size-3" /> Valid
-                  </Badge>
-                )}
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-3 p-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-md border bg-card p-3">
-                  <p className="text-[11px] text-muted-foreground">Sequence gaps</p>
-                  <p className="mt-1 text-lg font-semibold tabular-nums">
-                    {currentTrace.gaps.length}
-                  </p>
-                </div>
-                <div className="rounded-md border bg-card p-3">
-                  <p className="text-[11px] text-muted-foreground">Integrity issues</p>
-                  <p className="mt-1 text-lg font-semibold tabular-nums">
-                    {currentTrace.issues.length}
-                  </p>
-                </div>
-              </div>
-              {currentTrace.gaps.map((gap) => (
-                <div key={`${gap.fromSequence}-${gap.toSequence}`} className="flex gap-2 text-xs">
-                  <Clock3 className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
-                  <span>
-                    Missing sequence range{' '}
-                    <span className="font-mono">
-                      {gap.fromSequence}–{gap.toSequence}
-                    </span>
-                  </span>
-                </div>
-              ))}
-              {currentTrace.issues.map((issue, index) => (
-                <div
-                  key={`${issue.code}-${issue.eventId}-${index}`}
-                  className="flex min-w-0 gap-2 text-xs"
-                >
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
-                  <span className="min-w-0">
-                    <span className="font-medium">{formatTraceIssue(issue.code)}</span>
-                    <span className="mt-0.5 block break-words text-muted-foreground">
-                      {issue.detail}
-                    </span>
-                  </span>
-                </div>
-              ))}
-              {!hasIntegrityIssues ? (
-                <p className="text-xs text-muted-foreground">
-                  No sequence gaps or integrity violations were detected in this trace.
+        <Card className="gap-0 py-0">
+          <CardHeader className="border-b py-3">
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="text-sm">Trace integrity</CardTitle>
+              {hasIntegrityIssues ? (
+                <Badge variant="destructive" className="text-[10px]">
+                  Attention required
+                </Badge>
+              ) : (
+                <Badge variant="outline" className="border-emerald-900/70 text-emerald-400">
+                  <CheckCircle2 className="size-3" /> Valid
+                </Badge>
+              )}
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-3 p-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-md border bg-card p-3">
+                <p className="text-[11px] text-muted-foreground">Sequence gaps</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums">
+                  {currentTrace.gaps.length}
                 </p>
-              ) : null}
-            </CardContent>
-          </Card>
-        </div>
+              </div>
+              <div className="rounded-md border bg-card p-3">
+                <p className="text-[11px] text-muted-foreground">Integrity issues</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums">
+                  {currentTrace.issues.length}
+                </p>
+              </div>
+            </div>
+            {currentTrace.gaps.map((gap) => (
+              <div key={`${gap.fromSequence}-${gap.toSequence}`} className="flex gap-2 text-xs">
+                <Clock3 className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
+                <span>
+                  Missing sequence range{" "}
+                  <span className="font-mono">
+                    {gap.fromSequence}–{gap.toSequence}
+                  </span>
+                </span>
+              </div>
+            ))}
+            {currentTrace.issues.map((issue, index) => (
+              <div
+                key={`${issue.code}-${issue.eventId}-${index}`}
+                className="flex min-w-0 gap-2 text-xs"
+              >
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
+                <span className="min-w-0">
+                  <span className="font-medium">{formatTraceIssue(issue.code)}</span>
+                  <span className="mt-0.5 block break-words text-muted-foreground">
+                    {issue.detail}
+                  </span>
+                </span>
+              </div>
+            ))}
+            {!hasIntegrityIssues ? (
+              <p className="text-xs text-muted-foreground">
+                No sequence gaps or integrity violations were detected in this trace.
+              </p>
+            ) : null}
+          </CardContent>
+        </Card>
       </section>
 
-      <Sheet open={mobileDetailsOpen} onOpenChange={setMobileDetailsOpen}>
-        <SheetContent
-          side="bottom"
-          className="h-[88dvh] overflow-y-auto rounded-t-xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))] xl:hidden"
-        >
-          <SheetHeader className="px-0 pr-8">
-            <SheetTitle>Event inspector</SheetTitle>
-            <SheetDescription>
-              Inspect the selected event&apos;s recorded payload and metadata.
-            </SheetDescription>
-          </SheetHeader>
-          <div className="min-w-0 space-y-4">
-            {renderEventDetails(selectedEvent)}
-            <Separator />
-            {renderRuntimeContext()}
-          </div>
-        </SheetContent>
-      </Sheet>
-
-      <Card className="gap-0 py-0 xl:hidden">
-        <CardHeader className="border-b py-3">
-          <div className="flex items-center justify-between gap-2">
-            <CardTitle className="text-sm">Trace integrity</CardTitle>
-            {hasIntegrityIssues ? (
-              <Badge variant="destructive" className="text-[10px]">
-                Attention required
-              </Badge>
-            ) : (
-              <Badge variant="outline" className="border-emerald-900/70 text-emerald-400">
-                <CheckCircle2 className="size-3" /> Valid
-              </Badge>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-3 p-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-md border bg-card p-3">
-              <p className="text-[11px] text-muted-foreground">Sequence gaps</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums">{currentTrace.gaps.length}</p>
-            </div>
-            <div className="rounded-md border bg-card p-3">
-              <p className="text-[11px] text-muted-foreground">Integrity issues</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums">
-                {currentTrace.issues.length}
-              </p>
-            </div>
-          </div>
-          {currentTrace.gaps.map((gap) => (
-            <p key={`${gap.fromSequence}-${gap.toSequence}`} className="text-xs">
-              Missing sequence range{' '}
-              <span className="font-mono">
-                {gap.fromSequence}–{gap.toSequence}
-              </span>
-            </p>
-          ))}
-          {currentTrace.issues.map((issue, index) => (
-            <p key={`${issue.code}-${issue.eventId}-${index}`} className="break-words text-xs">
-              <span className="font-medium">{formatTraceIssue(issue.code)}</span> · {issue.detail}
-            </p>
-          ))}
-          {!hasIntegrityIssues ? (
-            <p className="text-xs text-muted-foreground">
-              No sequence gaps or integrity violations were detected in this trace.
-            </p>
-          ) : null}
-        </CardContent>
-      </Card>
     </main>
   );
 }

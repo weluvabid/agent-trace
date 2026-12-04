@@ -3,11 +3,14 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronRight, CircleDot, Clock3, Wrench } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { DemoScenario } from '@/demo/scenarios';
-import type { ReconstructedTrace, TraceEvent } from '@/domain/model';
+import type { Execution, ReconstructedTrace, TraceEvent } from '@/domain/model';
+import { resolveApproval, resumeApprovedExecution } from '@/domain/approval';
+import { reconstructTrace } from '@/trace-engine/reconstruct';
 
 interface ExecutionInspectorProps {
   readonly scenario: DemoScenario;
@@ -102,29 +105,77 @@ function eventDepth(event: TraceEvent, eventsById: ReadonlyMap<string, TraceEven
 }
 
 export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps) {
+  const [events, setEvents] = useState<readonly TraceEvent[]>(trace.events);
+  const [execution, setExecution] = useState<Execution>(scenario.execution);
   const [selectedEventId, setSelectedEventId] = useState(trace.events[0]?.id ?? '');
+  const [actionError, setActionError] = useState<string | null>(null);
+  const currentTrace = useMemo(() => reconstructTrace({ events }), [events]);
   const eventsById = useMemo(
-    () => new Map(trace.events.map((event) => [event.id, event])),
-    [trace.events],
+    () => new Map(currentTrace.events.map((event) => [event.id, event])),
+    [currentTrace.events],
   );
-  const selectedEvent = eventsById.get(selectedEventId) ?? trace.events[0];
-  const toolCallCount = trace.events.filter((event) => event.type === 'tool_call').length;
-  const errorCount = trace.events.filter((event) => event.type === 'error').length;
-  const hasIntegrityIssues = trace.issues.length > 0 || trace.gaps.length > 0;
-  const durationMs = scenario.execution.completedAt
-    ? Date.parse(scenario.execution.completedAt) - Date.parse(scenario.execution.startedAt)
+  const selectedEvent = eventsById.get(selectedEventId) ?? currentTrace.events[0];
+  const toolCallCount = currentTrace.events.filter((event) => event.type === 'tool_call').length;
+  const errorCount = currentTrace.events.filter((event) => event.type === 'error').length;
+  const hasIntegrityIssues = currentTrace.issues.length > 0 || currentTrace.gaps.length > 0;
+  const durationMs = execution.completedAt
+    ? Date.parse(execution.completedAt) - Date.parse(execution.startedAt)
     : undefined;
+  const hasApprovalRequest = currentTrace.events.some(
+    (event) => event.type === 'approval_requested',
+  );
+  const canResolveApproval = execution.status === 'waiting_approval' && hasApprovalRequest;
+  const canResume =
+    execution.status === 'running' &&
+    currentTrace.events.some(
+      (event) =>
+        event.type === 'approval_resolved' &&
+        typeof event.payload === 'object' &&
+        event.payload !== null &&
+        'approved' in event.payload &&
+        event.payload.approved === true,
+    );
+
+  function handleApproval(approved: boolean): void {
+    try {
+      const result = resolveApproval(execution, events, approved, new Date().toISOString());
+
+      setEvents(result.events);
+      setExecution(result.execution);
+      setSelectedEventId(result.events.at(-1)?.id ?? selectedEventId);
+      setActionError(null);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Unable to resolve approval.');
+    }
+  }
+
+  function handleResume(): void {
+    try {
+      const result = resumeApprovedExecution(execution, events, new Date().toISOString());
+
+      setEvents(result.events);
+      setExecution(result.execution);
+      setSelectedEventId(result.events.at(-1)?.id ?? selectedEventId);
+      setActionError(null);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Unable to resume execution.');
+    }
+  }
 
   return (
     <main className="mx-auto max-w-[1600px] space-y-5 p-4 sm:p-6">
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          ['Status', scenario.execution.status.replaceAll('_', ' ')],
+          ['Status', execution.status.replaceAll('_', ' ')],
           [
             'Duration',
-            durationMs === undefined ? 'In progress' : `${durationMs.toLocaleString()} ms`,
+            durationMs === undefined
+              ? execution.status === 'cancelled' || execution.status === 'failed'
+                ? execution.status
+                : 'In progress'
+              : `${durationMs.toLocaleString()} ms`,
           ],
-          ['Events', String(trace.events.length)],
+          ['Events', String(currentTrace.events.length)],
           ['Tool calls', String(toolCallCount)],
         ].map(([label, value]) => (
           <Card key={label} className="py-4">
@@ -135,6 +186,54 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
           </Card>
         ))}
       </section>
+
+      {hasApprovalRequest ? (
+        <Card className="gap-0 py-0">
+          <CardHeader className="border-b py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="text-sm">Human approval</CardTitle>
+              <Badge variant={execution.status === 'waiting_approval' ? 'outline' : 'secondary'}>
+                {execution.status.replaceAll('_', ' ')}
+              </Badge>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Simulated approval lifecycle. Actions append trace events; original fixture data
+              remains unchanged.
+            </p>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center gap-2 p-4">
+            {canResolveApproval ? (
+              <>
+                <Button onClick={() => handleApproval(true)} size="sm">
+                  Approve request
+                </Button>
+                <Button onClick={() => handleApproval(false)} size="sm" variant="outline">
+                  Reject request
+                </Button>
+              </>
+            ) : null}
+            {canResume ? (
+              <Button onClick={handleResume} size="sm">
+                Resume execution
+              </Button>
+            ) : null}
+            {!canResolveApproval && !canResume ? (
+              <p className="text-sm text-muted-foreground">
+                {execution.status === 'cancelled'
+                  ? 'The request was rejected. This execution is cancelled.'
+                  : execution.status === 'completed'
+                    ? 'The approved execution has resumed and completed.'
+                    : 'No approval action is currently available.'}
+              </p>
+            ) : null}
+            {actionError ? (
+              <p role="alert" className="w-full text-xs text-destructive">
+                {actionError}
+              </p>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
 
       <section className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)]">
         <Card className="gap-0 overflow-hidden py-0">
@@ -147,18 +246,18 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                 </p>
               </div>
               <Badge variant="outline" className="font-mono text-[10px]">
-                {trace.events.length} events
+                {currentTrace.events.length} events
               </Badge>
             </div>
           </CardHeader>
           <CardContent className="p-0">
-            {trace.events.length === 0 ? (
+            {currentTrace.events.length === 0 ? (
               <div className="p-8 text-center text-sm text-muted-foreground">
                 No valid trace events are available for this execution.
               </div>
             ) : (
               <div className="divide-y divide-border">
-                {trace.events.map((event, index) => {
+                {currentTrace.events.map((event, index) => {
                   const selected = selectedEvent?.id === event.id;
                   const depth = eventDepth(event, eventsById);
 
@@ -174,7 +273,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                         #{event.sequence}
                       </span>
                       <span className="relative flex w-4 shrink-0 justify-center self-stretch">
-                        {index !== trace.events.length - 1 ? (
+                        {index !== currentTrace.events.length - 1 ? (
                           <span className="absolute top-3 bottom-[-13px] w-px bg-border" />
                         ) : null}
                         <span
@@ -325,14 +424,18 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-md border bg-card p-3">
                   <p className="text-[11px] text-muted-foreground">Sequence gaps</p>
-                  <p className="mt-1 text-lg font-semibold tabular-nums">{trace.gaps.length}</p>
+                  <p className="mt-1 text-lg font-semibold tabular-nums">
+                    {currentTrace.gaps.length}
+                  </p>
                 </div>
                 <div className="rounded-md border bg-card p-3">
                   <p className="text-[11px] text-muted-foreground">Integrity issues</p>
-                  <p className="mt-1 text-lg font-semibold tabular-nums">{trace.issues.length}</p>
+                  <p className="mt-1 text-lg font-semibold tabular-nums">
+                    {currentTrace.issues.length}
+                  </p>
                 </div>
               </div>
-              {trace.gaps.map((gap) => (
+              {currentTrace.gaps.map((gap) => (
                 <div key={`${gap.fromSequence}-${gap.toSequence}`} className="flex gap-2 text-xs">
                   <Clock3 className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
                   <span>
@@ -343,7 +446,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                   </span>
                 </div>
               ))}
-              {trace.issues.map((issue, index) => (
+              {currentTrace.issues.map((issue, index) => (
                 <div
                   key={`${issue.code}-${issue.eventId}-${index}`}
                   className="flex min-w-0 gap-2 text-xs"

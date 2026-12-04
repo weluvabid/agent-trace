@@ -32,11 +32,8 @@ export default async function ExecutionPage({
         </Button>
         <Separator orientation="vertical" className="h-5" />
         <span className="text-sm font-medium">Execution inspector</span>
-        <Badge
-          variant="outline"
-          className={`ml-auto capitalize ${scenario.execution.status === 'completed' ? 'border-emerald-900/70 bg-emerald-950/40 text-emerald-400' : scenario.execution.status === 'failed' ? 'border-red-900/70 bg-red-950/40 text-red-400' : 'border-amber-900/70 bg-amber-950/40 text-amber-400'}`}
-        >
-          {scenario.execution.status.replaceAll('_', ' ')}
+        <Badge variant="outline" className="ml-auto">
+          Interactive simulation
         </Badge>
       </header>
       <div className="mx-auto max-w-[1600px] px-4 pt-5 sm:px-6">

@@ -8,10 +8,10 @@ import {
   type SortingState,
 } from '@tanstack/react-table';
 import {
-  AlertCircle,
   Check,
   CheckCircle2,
   ClipboardCheck,
+  ChevronDown,
   Plus,
   Save,
   Search,
@@ -77,6 +77,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import type { ExecutionViewModel, SimulationRecord } from '@/runtime/contracts';
 import { indexedDbExecutionRepository } from '@/persistence/repository';
 import { addWorkspaceRecord, listWorkspaceRecords } from '@/persistence/workspace';
@@ -226,6 +227,9 @@ export function EvaluationWorkbench() {
   const [executionId, setExecutionId] = useState('');
   const [creating, setCreating] = useState(false);
   const [creatingVersion, setCreatingVersion] = useState(false);
+  const [evaluationOpen, setEvaluationOpen] = useState(false);
+  const [evaluationMode, setEvaluationMode] = useState<'new' | 'inspect'>('new');
+  const [assertionsOpen, setAssertionsOpen] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [draftAssertions, setDraftAssertions] = useState<readonly Assertion[]>([]);
   const [results, setResults] = useState<readonly EvaluationResult[]>([]);
@@ -341,10 +345,6 @@ export function EvaluationWorkbench() {
       };
   const duration = storedRecord ? durationOf(scenario) : undefined;
   const activeResult = results.find((result) => result.id === activeResultId);
-  const versions = useMemo(
-    () => suites.filter((item) => item.id === suite.id).sort((a, b) => b.version - a.version),
-    [suite.id, suites],
-  );
   const passCount = results.filter((result) => result.passed).length;
   const historySuiteOptions = useMemo(
     () => [...new Set(results.map(evaluationSuiteKey))].sort(),
@@ -453,7 +453,16 @@ export function EvaluationWorkbench() {
             type="button"
             size="sm"
             variant="outline"
-            onClick={() => setActiveResultId(row.original.id)}
+            onClick={() => {
+              const result = row.original.result;
+
+              setSuiteKey(`${result.suiteId}:v${result.suiteVersion}`);
+              setExecutionId(result.executionId);
+              setActiveResultId(result.id);
+              setEvaluationMode('inspect');
+              setAssertionsOpen(false);
+              setEvaluationOpen(true);
+            }}
           >
             Inspect
           </Button>
@@ -588,18 +597,33 @@ export function EvaluationWorkbench() {
             Run deterministic, versioned assertions against recorded agent executions.
           </p>
         </div>
-        <Button
-          type="button"
-          className="w-full self-start sm:w-auto"
-          onClick={() => {
-            setDraftName('New evaluation suite');
-            setDraftAssertions([newAssertion('required_event')]);
-            setCreatingVersion(false);
-            setCreating(true);
-          }}
-        >
-          <Plus className="mr-2 size-4" /> New suite
-        </Button>
+        <div className="flex w-full flex-col gap-2 self-start sm:w-auto sm:flex-row">
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full sm:w-auto"
+            onClick={() => {
+              setDraftName('New evaluation suite');
+              setDraftAssertions([newAssertion('required_event')]);
+              setCreatingVersion(false);
+              setCreating(true);
+            }}
+          >
+            <Plus className="mr-2 size-4" /> New suite
+          </Button>
+          <Button
+            type="button"
+            className="w-full sm:w-auto"
+            onClick={() => {
+              setActiveResultId(undefined);
+              setEvaluationMode('new');
+              setAssertionsOpen(false);
+              setEvaluationOpen(true);
+            }}
+          >
+            <ClipboardCheck className="mr-2 size-4" /> New evaluation
+          </Button>
+        </div>
       </section>
 
       <section className="grid gap-3 sm:grid-cols-3">
@@ -757,267 +781,313 @@ export function EvaluationWorkbench() {
         </DialogContent>
       </Dialog>
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <Card className="min-w-0">
-          <CardHeader className="min-w-0">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <ShieldCheck className="size-4" /> Evaluation configuration
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="min-w-0 space-y-4">
-            <Field>
-              <FieldLabel htmlFor="evaluation-suite">Suite</FieldLabel>
-              <Select
-                value={suiteKey}
-                onValueChange={(value) => {
-                  setSuiteKey(value);
-                  setActiveResultId(undefined);
-                }}
-              >
-                <SelectTrigger id="evaluation-suite">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {suites.map((item) => (
-                    <SelectItem
-                      key={`${item.id}:v${item.version}`}
-                      value={`${item.id}:v${item.version}`}
-                    >
-                      {item.name} · v{item.version}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="evaluation-execution">Execution</FieldLabel>
-              <Select
-                value={executionId}
-                onValueChange={(value) => {
-                  setExecutionId(value);
-                  setActiveResultId(undefined);
-                }}
-              >
-                <SelectTrigger id="evaluation-execution">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {records.map((item) => (
-                    <SelectItem key={item.execution.id} value={item.execution.id}>
-                      {item.execution.id} · {item.execution.status.replaceAll('_', ' ')}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-            <div className="rounded-md border bg-muted/20 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium">{scenario.title}</span>
-                <Badge variant="outline">{scenario.execution.status.replaceAll('_', ' ')}</Badge>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">{scenario.description}</p>
-              <p className="mt-3 text-xs text-muted-foreground">
-                {scenario.events.length} events ·{' '}
-                {scenario.events.filter((event) => event.type === 'tool_call').length} tool calls ·{' '}
-                {duration === undefined
-                  ? 'Duration unavailable'
-                  : `${duration.toLocaleString()} ms`}
-              </p>
-            </div>
-            <Button
-              className="w-full"
-              disabled={duration === undefined}
-              onClick={() => {
-                runEvaluation().catch((cause: unknown) =>
-                  setPersistenceError(
-                    cause instanceof Error ? cause.message : 'Unable to persist evaluation result.',
-                  ),
-                );
-              }}
-            >
-              <ClipboardCheck className="mr-2 size-4" /> Run evaluation
-            </Button>
-            {duration === undefined ? (
-              <p className="flex gap-2 text-xs text-muted-foreground">
-                <AlertCircle className="size-4 shrink-0" />
-                {scenario.execution.status === 'waiting_approval'
-                  ? 'This execution is waiting for human approval. Resolve the request before evaluating its final outcome.'
-                  : scenario.execution.status === 'running' ||
-                      scenario.execution.status === 'queued'
-                    ? 'This execution is still in progress. Evaluation becomes available after it reaches a terminal state.'
-                    : 'This terminal execution has no recorded completion timestamp, so its duration cannot be evaluated.'}
-              </p>
-            ) : null}
-            <Separator />
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-medium">Assertions in v{suite.version}</p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setDraftName(suite.name);
-                    setDraftAssertions(suite.assertions.map((item) => ({ ...item })));
-                    setCreatingVersion(true);
-                    setCreating(true);
-                  }}
-                >
-                  <Plus className="mr-1 size-3.5" /> New version
-                </Button>
-                <Badge variant="secondary">{suite.assertions.length}</Badge>
-              </div>
-              <div className="max-h-none space-y-2 overflow-y-visible pr-1 lg:max-h-[360px] lg:overflow-y-auto">
-                {suite.assertions.map((assertion, index) => (
-                  <div
-                    key={`${suite.id}:${suite.version}:${index}`}
-                    className="flex items-center gap-2 rounded-md border px-3 py-2"
-                  >
-                    <CheckCircle2 className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="font-mono text-[11px]">{assertion.type}</span>
-                    <span className="ml-auto truncate text-xs text-muted-foreground">
-                      {assertionValue(assertion)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="min-w-0 space-y-2 border-t pt-3">
-              <Field>
-                <FieldLabel htmlFor="evaluation-version-history">Version history</FieldLabel>
-                <Select
-                  value={suiteKey}
-                  onValueChange={(value) => {
-                    setSuiteKey(value);
-                    setActiveResultId(undefined);
-                  }}
-                >
-                  <SelectTrigger id="evaluation-version-history" className="w-full min-w-0">
-                    <SelectValue className="min-w-0 truncate" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {versions.map((item) => (
-                      <SelectItem
-                        key={`${item.id}:v${item.version}`}
-                        value={`${item.id}:v${item.version}`}
-                      >
-                        v{item.version} · {item.assertions.length}{' '}
-                        {item.assertions.length === 1 ? 'assertion' : 'assertions'}
-                        {item.version === suite.version ? ' · Selected' : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            </div>
-          </CardContent>
-        </Card>
+      <Dialog
+        open={evaluationOpen}
+        onOpenChange={(open) => {
+          setEvaluationOpen(open);
 
-        <Card className="min-w-0">
-          <CardHeader>
-            <div className="flex items-center justify-between gap-3">
-              <CardTitle className="text-sm">Evaluation result</CardTitle>
-              {activeResult ? (
-                <Badge
-                  variant="outline"
-                  className={
-                    activeResult.passed
-                      ? 'border-emerald-900 text-emerald-400'
-                      : 'border-red-900 text-red-400'
-                  }
-                >
-                  {activeResult.passed ? 'PASSED' : 'FAILED'}
-                </Badge>
-              ) : (
-                <Badge variant="secondary">Not run</Badge>
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {activeResult
-                ? `${activeResult.suiteId} · v${activeResult.suiteVersion} · ${timestampLabel(activeResult.evaluatedAt)}`
-                : 'Run the selected suite to inspect assertion-level evidence.'}
-            </p>
-          </CardHeader>
-          <CardContent className="min-w-0 space-y-3">
-            {activeResult ? (
-              <>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="rounded-md border p-3">
-                    <p className="text-xs text-muted-foreground">Passed</p>
-                    <p className="mt-1 text-xl font-semibold tabular-nums">
-                      {activeResult.assertions.filter((item) => item.passed).length}/
-                      {activeResult.assertions.length}
-                    </p>
-                  </div>
-                  <div className="rounded-md border p-3">
-                    <p className="text-xs text-muted-foreground">Execution</p>
-                    <p className="mt-1 truncate font-mono text-xs">{activeResult.executionId}</p>
-                  </div>
+          if (!open) {
+            setEvaluationMode('new');
+            setAssertionsOpen(false);
+          }
+        }}
+      >
+        <DialogContent className="flex h-[min(92dvh,900px)] w-[calc(100%-1rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100%-3rem)]">
+          <DialogHeader className="shrink-0 border-b px-4 py-4 pr-12 text-left sm:px-6">
+            <DialogTitle>
+              {evaluationMode === 'inspect' ? 'Evaluation details' : 'Run evaluation'}
+            </DialogTitle>
+            <DialogDescription>
+              {evaluationMode === 'inspect'
+                ? 'Inspect the immutable result, execution provenance and assertion evidence.'
+                : 'Choose a versioned suite and a persisted execution to evaluate.'}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">Evaluation configuration</h3>
+                {evaluationMode === 'inspect' && activeResult ? (
+                  <Badge variant={activeResult.passed ? 'default' : 'destructive'}>
+                    {activeResult.passed ? 'PASSED' : 'FAILED'}
+                  </Badge>
+                ) : null}
+              </div>
+
+              <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+                <Field className="min-w-0">
+                  <FieldLabel htmlFor="evaluation-suite">Suite</FieldLabel>
+                  <Select
+                    value={suiteKey}
+                    disabled={evaluationMode === 'inspect'}
+                    onValueChange={(value) => {
+                      setSuiteKey(value);
+                      setActiveResultId(undefined);
+                    }}
+                  >
+                    <SelectTrigger id="evaluation-suite" className="w-full min-w-0">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {suites.map((item) => (
+                        <SelectItem
+                          key={`${item.id}:v${item.version}`}
+                          value={`${item.id}:v${item.version}`}
+                        >
+                          {item.name} · v{item.version}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                <Field className="min-w-0">
+                  <FieldLabel htmlFor="evaluation-execution">Execution</FieldLabel>
+                  <Select
+                    value={
+                      evaluationMode === 'inspect'
+                        ? (activeResult?.executionId ?? executionId)
+                        : executionId
+                    }
+                    disabled={evaluationMode === 'inspect'}
+                    onValueChange={(value) => {
+                      setExecutionId(value);
+                      setActiveResultId(undefined);
+                    }}
+                  >
+                    <SelectTrigger id="evaluation-execution" className="w-full min-w-0">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {records.map((item) => (
+                        <SelectItem key={item.execution.id} value={item.execution.id}>
+                          {item.execution.id} · {item.execution.status.replaceAll('_', ' ')}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
+
+              <div className="rounded-lg border bg-muted/20 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-medium">
+                    {evaluationMode === 'inspect' ? 'Recorded execution' : scenario.title}
+                  </span>
+                  <Badge variant="outline">
+                    {(evaluationMode === 'inspect'
+                      ? (activeResult?.executionStatus ?? scenario.execution.status)
+                      : scenario.execution.status
+                    ).replaceAll('_', ' ')}
+                  </Badge>
                 </div>
-                <div className="rounded-md border p-3 text-xs">
-                  <p className="font-medium">Evaluation provenance</p>
-                  <dl className="mt-2 grid gap-2 sm:grid-cols-2">
-                    <div>
-                      <dt className="text-muted-foreground">Agent version</dt>
-                      <dd className="mt-0.5 break-all font-mono">
-                        {activeResult.agentVersionId ?? 'Legacy result'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">Evaluator</dt>
-                      <dd className="mt-0.5 font-mono">
-                        {activeResult.evaluatorVersion ?? 'Legacy result'}
-                      </dd>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <dt className="text-muted-foreground">Trace fingerprint</dt>
-                      <dd className="mt-0.5 break-all font-mono">
-                        {activeResult.traceFingerprint ?? 'Not captured for this result'}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-                <div className="max-h-none space-y-3 overflow-y-visible pr-1 lg:max-h-[min(70vh,760px)] lg:overflow-y-auto">
-                  {activeResult.assertions.map((item, index) => (
-                    <div key={`${activeResult.id}:${index}`} className="rounded-md border p-3">
-                      <div className="flex items-center gap-2">
-                        {item.passed ? (
-                          <Check className="size-4 text-emerald-400" />
-                        ) : (
-                          <X className="size-4 text-red-400" />
-                        )}
-                        <span className="font-mono text-xs">{item.assertion.type}</span>
-                        <Badge variant="outline" className="ml-auto">
-                          {item.passed ? 'Pass' : 'Fail'}
-                        </Badge>
-                      </div>
-                      <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
-                        <div>
-                          <p className="text-muted-foreground">Expected</p>
-                          <p className="mt-0.5 break-words">{item.expected}</p>
-                        </div>
-                        <div>
-                          <p className="text-muted-foreground">Observed</p>
-                          <p className="mt-0.5 break-words">{item.actual}</p>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <div className="flex min-h-64 flex-col items-center justify-center rounded-md border border-dashed px-6 text-center">
-                <ClipboardCheck className="size-8 text-muted-foreground" />
-                <p className="mt-3 text-sm font-medium">No evaluation selected</p>
-                <p className="mt-1 max-w-xs text-xs text-muted-foreground">
-                  Choose a completed, failed or cancelled execution and run a suite to inspect
-                  deterministic pass/fail evidence.
+                <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
+                  {evaluationMode === 'inspect' ? activeResult?.executionId : scenario.execution.id}
+                </p>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {evaluationMode === 'inspect'
+                    ? `${activeResult?.traceSnapshot?.length ?? 0} events · ${activeResult?.durationMs === undefined ? 'Duration unavailable' : `${activeResult.durationMs.toLocaleString()} ms`}`
+                    : `${scenario.events.length} events · ${scenario.events.filter((event) => event.type === 'tool_call').length} tool calls · ${duration === undefined ? 'Duration unavailable' : `${duration.toLocaleString()} ms`}`}
                 </p>
               </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+
+              <Collapsible
+                open={assertionsOpen}
+                onOpenChange={setAssertionsOpen}
+                className="rounded-lg border"
+              >
+                <div className="flex items-center justify-between gap-3 p-3 sm:p-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">
+                      Assertions in v{activeResult?.suiteVersion ?? suite.version}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {activeResult?.suiteSnapshot?.assertions.length ?? suite.assertions.length}{' '}
+                      deterministic checks
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {evaluationMode === 'new' ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setDraftName(suite.name);
+                          setDraftAssertions(suite.assertions.map((item) => ({ ...item })));
+                          setCreatingVersion(true);
+                          setEvaluationOpen(false);
+                          setCreating(true);
+                        }}
+                      >
+                        <Plus className="mr-1 size-3.5" /> New version
+                      </Button>
+                    ) : null}
+                    <Badge variant="secondary">
+                      {activeResult?.suiteSnapshot?.assertions.length ?? suite.assertions.length}
+                    </Badge>
+                    <CollapsibleTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Toggle assertions"
+                      >
+                        <ChevronDown className="size-4 transition-transform data-[state=open]:rotate-180" />
+                      </Button>
+                    </CollapsibleTrigger>
+                  </div>
+                </div>
+                <CollapsibleContent className="border-t px-3 py-3 sm:px-4">
+                  <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                    {(activeResult?.suiteSnapshot?.assertions ?? suite.assertions).map(
+                      (assertion, index) => (
+                        <div
+                          key={`${activeResult?.suiteId ?? suite.id}:${activeResult?.suiteVersion ?? suite.version}:${index}`}
+                          className="flex min-w-0 items-start gap-2 rounded-md border px-3 py-2"
+                        >
+                          <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="break-all font-mono text-xs">{assertion.type}</span>
+                          <span className="ml-auto min-w-0 break-words text-right text-xs text-muted-foreground">
+                            {assertionValue(assertion)}
+                          </span>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+            </section>
+
+            <Separator />
+
+            <section className="min-w-0 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold">Evaluation result</h3>
+                  <p className="text-xs text-muted-foreground">
+                    {activeResult
+                      ? `${activeResult.suiteId} · v${activeResult.suiteVersion} · ${timestampLabel(activeResult.evaluatedAt)}`
+                      : 'Run the selected suite to inspect assertion-level evidence.'}
+                  </p>
+                </div>
+                {activeResult ? (
+                  <Badge variant={activeResult.passed ? 'default' : 'destructive'}>
+                    {activeResult.passed ? 'PASSED' : 'FAILED'}
+                  </Badge>
+                ) : (
+                  <Badge variant="secondary">Not run</Badge>
+                )}
+              </div>
+
+              {activeResult ? (
+                <>
+                  <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                    <div className="rounded-lg border p-3">
+                      <p className="text-xs text-muted-foreground">Passed</p>
+                      <p className="mt-1 text-xl font-semibold tabular-nums">
+                        {activeResult.assertions.filter((item) => item.passed).length}/
+                        {activeResult.assertions.length}
+                      </p>
+                    </div>
+                    <div className="min-w-0 rounded-lg border p-3">
+                      <p className="text-xs text-muted-foreground">Execution</p>
+                      <p className="mt-1 break-all font-mono text-xs">{activeResult.executionId}</p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border p-3 text-xs">
+                    <p className="font-medium">Evaluation provenance</p>
+                    <dl className="mt-2 grid min-w-0 gap-3 sm:grid-cols-2">
+                      <div className="min-w-0">
+                        <dt className="text-muted-foreground">Agent version</dt>
+                        <dd className="mt-0.5 break-all font-mono">
+                          {activeResult.agentVersionId ?? 'Legacy result'}
+                        </dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-muted-foreground">Evaluator</dt>
+                        <dd className="mt-0.5 break-all font-mono">
+                          {activeResult.evaluatorVersion ?? 'Legacy result'}
+                        </dd>
+                      </div>
+                      <div className="min-w-0 sm:col-span-2">
+                        <dt className="text-muted-foreground">Trace fingerprint</dt>
+                        <dd className="mt-0.5 break-all font-mono">
+                          {activeResult.traceFingerprint ?? 'Not captured for this result'}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  <div className="space-y-2">
+                    {activeResult.assertions.map((item, index) => (
+                      <div key={`${activeResult.id}:${index}`} className="rounded-lg border p-3">
+                        <div className="flex min-w-0 items-center gap-2">
+                          {item.passed ? (
+                            <Check className="size-4 shrink-0 text-emerald-400" />
+                          ) : (
+                            <X className="size-4 shrink-0 text-red-400" />
+                          )}
+                          <span className="min-w-0 break-all font-mono text-xs">
+                            {item.assertion.type}
+                          </span>
+                          <Badge variant="outline" className="ml-auto shrink-0">
+                            {item.passed ? 'Pass' : 'Fail'}
+                          </Badge>
+                        </div>
+                        <div className="mt-2 grid min-w-0 gap-2 text-xs sm:grid-cols-2">
+                          <div className="min-w-0">
+                            <p className="text-muted-foreground">Expected</p>
+                            <p className="mt-0.5 break-words">{item.expected}</p>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-muted-foreground">Observed</p>
+                            <p className="mt-0.5 break-words">{item.actual}</p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div className="flex min-h-40 flex-col items-center justify-center rounded-lg border border-dashed px-5 text-center">
+                  <ClipboardCheck className="size-7 text-muted-foreground" />
+                  <p className="mt-3 text-sm font-medium">No evaluation result yet</p>
+                  <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                    Run the selected suite against a completed execution. The recorded result and
+                    assertion evidence will appear here.
+                  </p>
+                </div>
+              )}
+            </section>
+          </div>
+
+          <DialogFooter className="shrink-0 border-t px-4 py-3 sm:px-6">
+            <Button type="button" variant="outline" onClick={() => setEvaluationOpen(false)}>
+              Close
+            </Button>
+            {evaluationMode === 'new' ? (
+              <Button
+                type="button"
+                disabled={duration === undefined || !storedRecord}
+                onClick={() => {
+                  runEvaluation().catch((cause: unknown) =>
+                    setPersistenceError(
+                      cause instanceof Error
+                        ? cause.message
+                        : 'Unable to persist evaluation result.',
+                    ),
+                  );
+                }}
+              >
+                <ClipboardCheck className="mr-2 size-4" /> Run evaluation
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Card>
         <CardHeader>

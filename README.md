@@ -1,6 +1,8 @@
 # AgentTrace
 
-AgentTrace is a browser-based agent execution workbench. It runs a reproducible local agent simulation in a dedicated Web Worker, persists execution records in IndexedDB, and exposes traces for investigation.
+AgentTrace is a browser-based agent execution workbench for exploring execution traces, evaluating behaviour, and comparing agent versions.
+
+The local runtime generates reproducible executions in a dedicated Web Worker. Execution records and trace events are persisted incrementally in IndexedDB and can be inspected through the workspace.
 
 ## Requirements
 
@@ -28,31 +30,38 @@ pnpm check
 
 ## Runtime architecture
 
-- `src/domain/` — framework-independent execution contracts, state machine and approval invariants.
-- `src/runtime/` — seeded PRNG, probability distributions, local agent simulation, worker protocol and population statistics.
-- `src/workers/` — dedicated Web Worker. It owns simulation execution and persists before publishing updates.
-- `src/persistence/` — IndexedDB repository. The browser workspace is local to the origin and browser profile.
-- `src/trace-engine/` — deterministic trace reconstruction and integrity diagnostics.
-- `src/evaluation/` — deterministic, versioned evaluation assertions.
-- `src/comparison/` — structural and behavioural comparison.
-- `src/app/` — Next.js App Router UI and server boundaries.
+- `src/domain/` — execution contracts, state transitions, and approval invariants.
+- `src/runtime/` — seeded random generation, rule-based simulation policy, simulated tools, worker protocol, and population statistics.
+- `src/workers/` — dedicated Web Worker that runs simulations and persists execution updates.
+- `src/persistence/` — IndexedDB workspace, execution repository, request ledger, worker ownership, and recovery.
+- `src/trace-engine/` — trace reconstruction and integrity diagnostics.
+- `src/evaluation/` — versioned evaluation suites and deterministic assertions.
+- `src/comparison/` — structural trace comparison and evaluation regression analysis.
+- `src/app/` — Next.js App Router pages and server boundaries.
+- `src/components/` — execution explorer, inline trace inspection, evaluation workbench, and version comparison UI.
 
 ## Local simulation
 
-The local runtime is a real deterministic state-machine simulation, not a replay of fixed event arrays. It uses a seeded PRNG and configurable probabilities for tool failures, approval requests and environmental degradation. Tool latency follows a log-normal distribution. Retries are bounded.
+The local runtime uses a seeded PRNG and a rule-based decision policy to generate execution flows. Configurable probabilities control tool failures, approval requests, and environmental degradation. Tool latency follows a log-normal distribution, and retries are bounded.
 
-The same seed, configuration and execution index reproduce the same logical event sequence. Wall-clock timestamps and generated execution identifiers are observational metadata and can differ between runs.
+The same seed, configuration, and execution index reproduce the same logical event sequence. Wall-clock timestamps and generated execution identifiers are observational metadata and can differ between runs. Generated execution records are tagged as simulated.
 
-The simulation is not an LLM and does not claim to reproduce model reasoning or semantic quality. Generated records are marked as simulated.
+The simulator includes local tools for knowledge-base search, document retrieval, and metric calculation. It records planning, tool calls and results, retries, approval events, and final outcomes.
 
 ## Persistence and recovery
 
-Execution records are stored in IndexedDB in the current browser profile. Approval resolution and resume operations run through the worker and update the same persisted record consumed by the explorer and inspector.
+Execution records and trace events are stored in IndexedDB for the current browser profile. Events are committed incrementally, so the latest persisted trace is available after a reload.
 
-IndexedDB survives reloads, but a Web Worker is not a durable background process. Closing the tab terminates active work. Each execution is committed incrementally, so its last committed trace prefix remains inspectable; an execution interrupted before its terminal update can remain marked `running` until manually handled. Automatic lease-based recovery and multi-tab worker ownership are not implemented in this release.
+Simulation requests use a persistent request ledger to prevent duplicate processing when a request is replayed. Worker ownership is coordinated across tabs with the Web Locks API where available. Timestamp leases provide recovery fallback in browsers without Web Locks.
+
+When a worker exits unexpectedly, known running executions are finalised as failed. Stale running executions are also recovered when the workspace is loaded. Recovery writes an error event and preserves the previously committed trace.
+
+Approval resolution and resume operations run through the worker and update the persisted execution record used by the explorer and inspector.
 
 Clearing site data removes the local workspace. Data is not synchronized between browsers or devices.
 
 ## Simulation configuration
 
-The runtime supports a seed, execution count, step bound, tool failure probability, approval probability, mean tool latency, latency dispersion, environmental degradation probability and bounded retry policy. Population statistics include completion/failure rates, mean/median/P95 duration and Wilson confidence intervals.
+The runtime supports a seed, execution count, step bound, tool failure probability, approval probability, mean tool latency, latency dispersion, environmental degradation probability, and bounded retry policy.
+
+Population statistics include completion and failure rates, mean, median, and P95 duration, plus Wilson confidence intervals.

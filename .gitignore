@@ -4,11 +4,18 @@ node_modules/
 vendor/
 
 # Build output
+.next/
+.vercel/
+.turbo/
+.swc/
+playwright-report/
+test-results/
 dist/
 build/
 target/
 coverage/
 out/
+*.tsbuildinfo
 
 # Environment and secrets
 .env
@@ -16,6 +23,7 @@ out/
 !.env.example
 
 # Logs and caches
+.eslintcache
 *.log
 .cache/
 .tmp/
@@ -28,3 +36,10 @@ out/
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+
+# Next.js
+.next/
+next-env.d.ts
+
+# Test artifacts
+.vitest/

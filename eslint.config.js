@@ -57,6 +57,9 @@ export default defineConfig(
 
       // Generated declarations
       'next-env.d.ts',
+      // ui
+      '**/src/components/ui/**',
+      '**/src/components/reui/**',
     ],
   },
   eslint.configs.recommended,

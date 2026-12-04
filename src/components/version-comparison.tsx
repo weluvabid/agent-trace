@@ -5,7 +5,6 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   Check,
   GitCompareArrows,
@@ -19,6 +18,14 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
+import { Field, FieldLabel } from '@/components/ui/field';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { compareEvaluations, compareTraces } from '@/comparison/compare';
 import { indexedDbExecutionRepository } from '@/persistence/repository';
 import type { SimulationRecord } from '@/runtime/contracts';
@@ -158,7 +165,7 @@ export function VersionComparison() {
 
   if (!baselineRecord || !candidateRecord) {
     return (
-      <main className="min-h-screen bg-background p-6">
+      <div className="min-h-screen bg-background p-6">
         {loadError ? (
           <p role="alert" className="text-sm text-destructive">
             {loadError}
@@ -174,25 +181,12 @@ export function VersionComparison() {
             <Link href="/">Open execution explorer</Link>
           </Button>
         </div>
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="min-h-screen bg-background">
-      <header className="flex h-14 items-center gap-3 border-b px-4 sm:px-6">
-        <Button asChild variant="ghost" size="icon" aria-label="Back to executions">
-          <Link href="/">
-            <ArrowLeft className="size-4" />
-          </Link>
-        </Button>
-        <Separator orientation="vertical" className="h-5" />
-        <span className="text-sm font-medium">Version comparison</span>
-        <Badge variant="outline" className="ml-auto">
-          SIMULATED
-        </Badge>
-      </header>
-
+    <div className="min-h-screen bg-background">
       <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 lg:p-8">
         <section>
           <p className="text-xs text-muted-foreground">QUALITY / REGRESSION ANALYSIS</p>
@@ -211,59 +205,59 @@ export function VersionComparison() {
             </p>
           </CardHeader>
           <CardContent>
-            <label className="mb-1.5 block text-xs font-medium" htmlFor="comparison-suite">
-              Suite
-            </label>
-            <select
-              id="comparison-suite"
-              value={suiteId}
-              onChange={(event) => setSuiteId(event.target.value)}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-md"
-            >
-              {initialEvaluationSuites.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} · v{item.version}
-                </option>
-              ))}
-            </select>
+            <Field className="sm:max-w-md">
+              <FieldLabel htmlFor="comparison-suite">Suite</FieldLabel>
+              <Select value={suiteId} onValueChange={setSuiteId}>
+                <SelectTrigger id="comparison-suite">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {initialEvaluationSuites.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.name} · v{item.version}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
           </CardContent>
         </Card>
 
         <section className="grid gap-3 md:grid-cols-2">
           <div className="space-y-2">
-            <label className="block text-xs font-medium" htmlFor="baseline-version">
-              Baseline execution
-            </label>
-            <select
-              id="baseline-version"
-              value={baselineId}
-              onChange={(event) => setBaselineId(event.target.value)}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {records.map((record) => (
-                <option key={record.execution.id} value={record.execution.id}>
-                  {record.execution.id}
-                </option>
-              ))}
-            </select>
+            <Field>
+              <FieldLabel htmlFor="baseline-version">Baseline execution</FieldLabel>
+              <Select value={baselineId} onValueChange={setBaselineId}>
+                <SelectTrigger id="baseline-version">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {records.map((record) => (
+                    <SelectItem key={record.execution.id} value={record.execution.id}>
+                      {record.execution.id}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
             <RunCard run={baseline} duration={baselineDuration} label="Baseline" />
           </div>
           <div className="space-y-2">
-            <label className="block text-xs font-medium" htmlFor="candidate-version">
-              Candidate execution
-            </label>
-            <select
-              id="candidate-version"
-              value={candidateId}
-              onChange={(event) => setCandidateId(event.target.value)}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {records.map((record) => (
-                <option key={record.execution.id} value={record.execution.id}>
-                  {record.execution.id}
-                </option>
-              ))}
-            </select>
+            <Field>
+              <FieldLabel htmlFor="candidate-version">Candidate execution</FieldLabel>
+              <Select value={candidateId} onValueChange={setCandidateId}>
+                <SelectTrigger id="candidate-version">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {records.map((record) => (
+                    <SelectItem key={record.execution.id} value={record.execution.id}>
+                      {record.execution.id}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
             <RunCard run={candidate} duration={candidateDuration} label="Candidate" />
           </div>
         </section>
@@ -397,7 +391,7 @@ export function VersionComparison() {
           </p>
         </div>
       </div>
-    </main>
+    </div>
   );
 }
 

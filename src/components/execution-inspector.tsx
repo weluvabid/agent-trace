@@ -325,9 +325,10 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                   const depth = eventDepth(event, eventsById);
 
                   return (
-                    <button
+                    <Button
                       key={event.id}
                       type="button"
+                      variant="ghost"
                       aria-pressed={selected}
                       onClick={() => setSelectedEventId(event.id)}
                       className={`group flex w-full min-w-0 items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/50 focus-visible:bg-accent/50 ${selected ? 'bg-accent/70' : ''}`}
@@ -372,7 +373,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                       <ChevronRight
                         className={`mt-1 size-4 shrink-0 text-muted-foreground transition-transform ${selected ? 'translate-x-0.5' : 'opacity-0 group-hover:opacity-100'}`}
                       />
-                    </button>
+                    </Button>
                   );
                 })}
               </div>

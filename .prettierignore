@@ -4,3 +4,5 @@ pnpm-lock.yaml
 coverage
 dist
 build
+src/components/ui/
+src/components/reui/

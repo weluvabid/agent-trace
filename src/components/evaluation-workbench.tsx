@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
 import {
   AlertCircle,
   Check,
@@ -18,6 +17,14 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
+import { Field, FieldLabel } from '@/components/ui/field';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import type { ExecutionViewModel, SimulationRecord } from '@/runtime/contracts';
 import { indexedDbExecutionRepository } from '@/persistence/repository';
 import { listWorkspaceRecords, putWorkspaceRecord } from '@/persistence/workspace';
@@ -367,39 +374,50 @@ export function EvaluationWorkbench() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <Field label="Suite">
-              <select
-                aria-label="Evaluation suite"
+            <Field>
+              <FieldLabel htmlFor="evaluation-suite">Suite</FieldLabel>
+              <Select
                 value={suiteKey}
-                onChange={(event) => {
-                  setSuiteKey(event.target.value);
+                onValueChange={(value) => {
+                  setSuiteKey(value);
                   setActiveResultId(undefined);
                 }}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
               >
-                {suites.map((item) => (
-                  <option key={`${item.id}:v${item.version}`} value={`${item.id}:v${item.version}`}>
-                    {item.name} · v{item.version}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="evaluation-suite">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {suites.map((item) => (
+                    <SelectItem
+                      key={`${item.id}:v${item.version}`}
+                      value={`${item.id}:v${item.version}`}
+                    >
+                      {item.name} · v{item.version}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
-            <Field label="Execution">
-              <select
-                aria-label="Execution to evaluate"
+            <Field>
+              <FieldLabel htmlFor="evaluation-execution">Execution</FieldLabel>
+              <Select
                 value={executionId}
-                onChange={(event) => {
-                  setExecutionId(event.target.value);
+                onValueChange={(value) => {
+                  setExecutionId(value);
                   setActiveResultId(undefined);
                 }}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
               >
-                {records.map((item) => (
-                  <option key={item.execution.id} value={item.execution.id}>
-                    {item.execution.id} · {item.execution.status.replaceAll('_', ' ')}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="evaluation-execution">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {records.map((item) => (
+                    <SelectItem key={item.execution.id} value={item.execution.id}>
+                      {item.execution.id} · {item.execution.status.replaceAll('_', ' ')}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
             <div className="rounded-md border bg-muted/20 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -578,11 +596,12 @@ export function EvaluationWorkbench() {
           ) : (
             <div className="space-y-2">
               {results.map((result) => (
-                <button
+                <Button
                   key={result.id}
                   type="button"
+                  variant="outline"
+                  className="h-auto w-full flex-wrap justify-start gap-3 px-3 py-2 text-left text-xs"
                   onClick={() => setActiveResultId(result.id)}
-                  className="flex w-full flex-wrap items-center gap-3 rounded-md border px-3 py-2 text-left text-xs hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {result.passed ? (
                     <CheckCircle2 className="size-4 text-emerald-400" />
@@ -596,7 +615,7 @@ export function EvaluationWorkbench() {
                   <span className="ml-auto text-muted-foreground">
                     {timestampLabel(result.evaluatedAt)}
                   </span>
-                </button>
+                </Button>
               ))}
             </div>
           )}
@@ -622,15 +641,6 @@ function Metric({ title, value, detail }: { title: string; value: string; detail
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="block space-y-1.5">
-      <span className="text-xs font-medium text-muted-foreground">{label}</span>
-      {children}
-    </label>
-  );
-}
-
 function AssertionEditor({
   assertion,
   onChange,
@@ -642,33 +652,37 @@ function AssertionEditor({
 }) {
   return (
     <div className="grid gap-2 rounded-md border p-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto] sm:items-center">
-      <select
-        aria-label="Assertion type"
+      <Select
         value={assertion.type}
-        onChange={(event) => onChange(newAssertion(event.target.value as AssertionType))}
-        className="h-9 rounded-md border border-input bg-background px-2 text-xs"
+        onValueChange={(value) => onChange(newAssertion(value as AssertionType))}
       >
-        {assertionTypes.map((type) => (
-          <option key={type} value={type}>
-            {type}
-          </option>
-        ))}
-      </select>
-      {assertion.type === 'required_event' ? (
-        <select
-          aria-label="Required event type"
-          value={assertion.event}
-          onChange={(event) =>
-            onChange({ ...assertion, event: event.target.value as TraceEventType })
-          }
-          className="h-9 rounded-md border border-input bg-background px-2 text-xs"
-        >
-          {eventTypes.map((type) => (
-            <option key={type} value={type}>
+        <SelectTrigger aria-label="Assertion type">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {assertionTypes.map((type) => (
+            <SelectItem key={type} value={type}>
               {type}
-            </option>
+            </SelectItem>
           ))}
-        </select>
+        </SelectContent>
+      </Select>
+      {assertion.type === 'required_event' ? (
+        <Select
+          value={assertion.event}
+          onValueChange={(value) => onChange({ ...assertion, event: value as TraceEventType })}
+        >
+          <SelectTrigger aria-label="Required event type">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {eventTypes.map((type) => (
+              <SelectItem key={type} value={type}>
+                {type}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       ) : assertion.type === 'max_duration' ? (
         <Input
           aria-label="Maximum duration in milliseconds"

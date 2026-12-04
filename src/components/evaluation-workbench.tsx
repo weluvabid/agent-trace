@@ -574,7 +574,7 @@ export function EvaluationWorkbench() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 lg:p-8">
+    <div className="mx-auto w-full min-w-0 max-w-6xl space-y-6 p-4 sm:p-6 lg:p-8">
       {persistenceError ? (
         <p role="alert" className="text-sm text-destructive">
           {persistenceError}
@@ -590,6 +590,7 @@ export function EvaluationWorkbench() {
         </div>
         <Button
           type="button"
+          className="w-full self-start sm:w-auto"
           onClick={() => {
             setDraftName('New evaluation suite');
             setDraftAssertions([newAssertion('required_event')]);
@@ -756,14 +757,14 @@ export function EvaluationWorkbench() {
         </DialogContent>
       </Dialog>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <Card>
-          <CardHeader>
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <Card className="min-w-0">
+          <CardHeader className="min-w-0">
             <CardTitle className="flex items-center gap-2 text-sm">
               <ShieldCheck className="size-4" /> Evaluation configuration
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4">
+          <CardContent className="min-w-0 space-y-4">
             <Field>
               <FieldLabel htmlFor="evaluation-suite">Suite</FieldLabel>
               <Select
@@ -881,30 +882,33 @@ export function EvaluationWorkbench() {
                 ))}
               </div>
             </div>
-            <div className="space-y-2 border-t pt-3">
-              <p className="text-xs font-medium">Version history</p>
-              <div className="max-h-none space-y-1 overflow-y-visible pr-1 lg:max-h-[200px] lg:overflow-y-auto">
-                {versions.map((item) => (
-                  <Button
-                    key={`${item.id}:v${item.version}`}
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-auto w-full justify-between px-2 py-2 text-xs"
-                    disabled={item.version === suite.version}
-                    onClick={() => {
-                      setSuiteKey(`${item.id}:v${item.version}`);
-                      setActiveResultId(undefined);
-                    }}
-                  >
-                    <span className="font-mono text-muted-foreground">v{item.version}</span>
-                    <span>{item.assertions.length} assertions</span>
-                    {item.version === suite.version ? (
-                      <Badge variant="secondary">Selected</Badge>
-                    ) : null}
-                  </Button>
-                ))}
-              </div>
+            <div className="min-w-0 space-y-2 border-t pt-3">
+              <Field>
+                <FieldLabel htmlFor="evaluation-version-history">Version history</FieldLabel>
+                <Select
+                  value={suiteKey}
+                  onValueChange={(value) => {
+                    setSuiteKey(value);
+                    setActiveResultId(undefined);
+                  }}
+                >
+                  <SelectTrigger id="evaluation-version-history" className="w-full min-w-0">
+                    <SelectValue className="min-w-0 truncate" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {versions.map((item) => (
+                      <SelectItem
+                        key={`${item.id}:v${item.version}`}
+                        value={`${item.id}:v${item.version}`}
+                      >
+                        v{item.version} · {item.assertions.length}{' '}
+                        {item.assertions.length === 1 ? 'assertion' : 'assertions'}
+                        {item.version === suite.version ? ' · Selected' : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
             </div>
           </CardContent>
         </Card>
@@ -934,7 +938,7 @@ export function EvaluationWorkbench() {
                 : 'Run the selected suite to inspect assertion-level evidence.'}
             </p>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="min-w-0 space-y-3">
             {activeResult ? (
               <>
                 <div className="grid grid-cols-2 gap-2">

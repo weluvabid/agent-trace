@@ -4,8 +4,68 @@ import type {
   AssertionResult,
   EvaluationResult,
   EvaluationSuite,
+  ExecutionStatus,
   TraceEvent,
 } from '../domain/model';
+
+export interface EvaluationContext {
+  readonly executionStatus: ExecutionStatus;
+  readonly agentVersionId: string;
+  readonly executionStartedAt?: string;
+  readonly executionCompletedAt?: string;
+  readonly configHash?: string;
+  readonly algorithmVersion?: string;
+}
+
+export const EVALUATOR_VERSION = 'deterministic-v1';
+
+function canonicalValue(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalValue).join(',')}]`;
+  }
+
+  if (typeof value === 'object' && value !== null) {
+    const record = value as unknown as Record<string, unknown>;
+
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalValue(record[key])}`)
+      .join(',')}}`;
+  }
+
+  return JSON.stringify(value) ?? 'null';
+}
+
+/** Non-cryptographic, deterministic fingerprint for identifying an exact trace snapshot. */
+function freezeSnapshot<T>(value: T): T {
+  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) {
+    return value;
+  }
+
+  Object.freeze(value);
+
+  for (const nested of Object.values(value as unknown as Record<string, unknown>)) {
+    freezeSnapshot(nested);
+  }
+
+  return value;
+}
+
+function fingerprintTrace(events: readonly TraceEvent[]): string {
+  const canonical = canonicalValue(
+    [...events].sort(
+      (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
+    ),
+  );
+  let hash = 0xcbf29ce484222325n;
+  const prime = 0x100000001b3n;
+
+  for (let index = 0; index < canonical.length; index += 1) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(canonical.charCodeAt(index))) * prime);
+  }
+
+  return hash.toString(16).padStart(16, '0');
+}
 
 export class InvalidAssertionError extends Error {
   constructor(readonly assertion: unknown) {
@@ -139,6 +199,7 @@ export function evaluateExecution(
   events: readonly TraceEvent[],
   durationMs: number,
   evaluatedAt = new Date().toISOString(),
+  context: EvaluationContext = { executionStatus: 'completed', agentVersionId: 'unknown' },
 ): EvaluationResult {
   if (!Number.isFinite(durationMs) || durationMs < 0) {
     throw new InvalidEvaluationInputError(
@@ -169,17 +230,42 @@ export function evaluateExecution(
     throw new InvalidEvaluationInputError('Evaluation timestamp must be a valid date.');
   }
 
+  if (!context.agentVersionId.trim()) {
+    throw new InvalidEvaluationInputError('Agent version identity is required.');
+  }
+
+  if (!['completed', 'failed', 'cancelled'].includes(context.executionStatus)) {
+    throw new InvalidEvaluationInputError('Only terminal executions can be evaluated.');
+  }
+
   const assertions = suite.assertions.map((assertion) =>
-    evaluateAssertion(assertion, events, durationMs),
+    evaluateAssertion(structuredClone(assertion), events, durationMs),
   );
+  const suiteSnapshot = freezeSnapshot<EvaluationSuite>({
+    ...suite,
+    assertions: suite.assertions.map((assertion) => ({ ...assertion })),
+  });
+  const traceSnapshot = freezeSnapshot(events.map((event) => structuredClone(event)));
+  const frozenAssertions = freezeSnapshot(assertions);
 
   return Object.freeze({
-    id: `${executionId}:${suite.id}:v${suite.version}:${evaluatedAt}`,
+    id: `${executionId}:${suite.id}:v${suite.version}:${evaluatedAt}:${crypto.randomUUID()}`,
     executionId,
     suiteId: suite.id,
     suiteVersion: suite.version,
     evaluatedAt,
     passed: assertions.every((result) => result.passed),
-    assertions: Object.freeze(assertions),
+    assertions: frozenAssertions,
+    evaluatorVersion: EVALUATOR_VERSION,
+    executionStatus: context.executionStatus,
+    agentVersionId: context.agentVersionId,
+    ...(context.executionStartedAt ? { executionStartedAt: context.executionStartedAt } : {}),
+    ...(context.executionCompletedAt ? { executionCompletedAt: context.executionCompletedAt } : {}),
+    durationMs,
+    ...(context.configHash ? { configHash: context.configHash } : {}),
+    ...(context.algorithmVersion ? { algorithmVersion: context.algorithmVersion } : {}),
+    traceFingerprint: fingerprintTrace(traceSnapshot),
+    suiteSnapshot,
+    traceSnapshot,
   });
 }

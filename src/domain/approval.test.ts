@@ -35,6 +35,7 @@ describe('approval lifecycle', () => {
     const result = resolveApproval(execution, events, false, '2026-12-04T10:00:02.000Z');
 
     expect(result.execution.status).toBe('cancelled');
+    expect(result.execution.completedAt).toBe('2026-12-04T10:00:02.000Z');
     expect(result.events[1]?.payload).toEqual({ approved: false, decision: 'rejected' });
   });
 

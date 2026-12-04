@@ -61,6 +61,34 @@ export async function putWorkspaceRecord<T extends { readonly id: string }>(
   }
 }
 
+export async function addWorkspaceRecord<T extends { readonly id: string }>(
+  storeName:
+    | 'agents'
+    | 'agentVersions'
+    | 'evaluationSuites'
+    | 'evaluationResults'
+    | 'simulationConfigs'
+    | 'simulationCheckpoints',
+  record: T,
+): Promise<void> {
+  const database = await openWorkspace();
+
+  try {
+    const transaction = database.transaction(storeName, 'readwrite');
+
+    transaction.objectStore(storeName).add(record);
+    await new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () =>
+        reject(transaction.error ?? new Error('Workspace insert failed.'));
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error('Workspace insert aborted.'));
+    });
+  } finally {
+    database.close();
+  }
+}
+
 export async function listWorkspaceRecords<T>(
   storeName:
     | 'agents'

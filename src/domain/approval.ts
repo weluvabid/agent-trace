@@ -65,7 +65,11 @@ export function resolveApproval(
   const nextStatus: ExecutionStatus = approved ? 'running' : 'cancelled';
 
   return {
-    execution: { ...execution, status: transitionExecution(execution.status, nextStatus) },
+    execution: {
+      ...execution,
+      status: transitionExecution(execution.status, nextStatus),
+      ...(approved ? {} : { completedAt: timestamp }),
+    },
     events: [...events, resolution],
   };
 }

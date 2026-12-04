@@ -89,3 +89,50 @@ it('treats malformed tool payloads as absent evidence', () => {
   expect(result.passed).toBe(false);
   expect(result.assertions[0]?.actual).toBe('No tools called');
 });
+
+it('captures immutable suite and trace provenance for reproducible evaluations', () => {
+  const suite: EvaluationSuite = {
+    id: 'suite_snapshot',
+    version: 4,
+    name: 'Snapshot checks',
+    assertions: [{ type: 'required_event', event: 'output' }],
+  };
+  const result = evaluateExecution('ex_1', suite, events, 1200, '2026-12-04T10:02:00Z', {
+    executionStatus: 'failed',
+    agentVersionId: 'agent_v2',
+    executionStartedAt: '2026-12-04T10:00:00Z',
+    executionCompletedAt: '2026-12-04T10:00:01.200Z',
+    configHash: 'config_123',
+    algorithmVersion: 'sim-v2',
+  });
+
+  expect(result.evaluatorVersion).toBe('deterministic-v1');
+  expect(result.executionStatus).toBe('failed');
+  expect(result.agentVersionId).toBe('agent_v2');
+  expect(result.executionStartedAt).toBe('2026-12-04T10:00:00Z');
+  expect(result.executionCompletedAt).toBe('2026-12-04T10:00:01.200Z');
+  expect(result.durationMs).toBe(1200);
+  expect(result.configHash).toBe('config_123');
+  expect(result.algorithmVersion).toBe('sim-v2');
+  expect(result.traceFingerprint).toMatch(/^[a-f0-9]{16}$/);
+  expect(result.suiteSnapshot).toEqual(suite);
+  expect(result.traceSnapshot).toEqual(events);
+  expect(Object.isFrozen(result.suiteSnapshot)).toBe(true);
+  expect(Object.isFrozen(result.traceSnapshot)).toBe(true);
+});
+
+it('rejects evaluation of an execution that is not terminal', () => {
+  const suite: EvaluationSuite = {
+    id: 'suite_incomplete',
+    version: 1,
+    name: 'Incomplete execution',
+    assertions: [{ type: 'required_event', event: 'output' }],
+  };
+
+  expect(() =>
+    evaluateExecution('ex_1', suite, events, 1200, undefined, {
+      executionStatus: 'waiting_approval',
+      agentVersionId: 'agent_v1',
+    }),
+  ).toThrow(InvalidEvaluationInputError);
+});

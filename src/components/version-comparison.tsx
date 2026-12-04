@@ -29,9 +29,10 @@ import {
 import { compareEvaluations, compareTraces } from '@/comparison/compare';
 import { indexedDbExecutionRepository } from '@/persistence/repository';
 import type { SimulationRecord } from '@/runtime/contracts';
-import type { Execution, TraceEvent } from '@/domain/model';
+import type { EvaluationSuite, Execution, TraceEvent } from '@/domain/model';
 import { initialEvaluationSuites } from '@/evaluation/suites';
 import { evaluateExecution } from '@/evaluation/evaluate';
+import { listWorkspaceRecords } from '@/persistence/workspace';
 
 function durationMs(startedAt: string, completedAt?: string): number {
   if (!completedAt) {
@@ -45,9 +46,7 @@ function formatDuration(value: number): string {
   return value < 1_000 ? `${value} ms` : `${(value / 1_000).toFixed(2)} s`;
 }
 
-function assertionLabel(
-  assertion: (typeof initialEvaluationSuites)[number]['assertions'][number],
-): string {
+function assertionLabel(assertion: EvaluationSuite['assertions'][number]): string {
   switch (assertion.type) {
     case 'required_tool':
       return `Required tool: ${assertion.tool}`;
@@ -63,7 +62,10 @@ function assertionLabel(
 }
 
 export function VersionComparison() {
-  const [suiteId, setSuiteId] = useState(initialEvaluationSuites[0].id);
+  const [suites, setSuites] = useState<readonly EvaluationSuite[]>(initialEvaluationSuites);
+  const [suiteKey, setSuiteKey] = useState(
+    `${initialEvaluationSuites[0].id}:v${initialEvaluationSuites[0].version}`,
+  );
   const [records, setRecords] = useState<SimulationRecord[]>([]);
   const [baselineId, setBaselineId] = useState('');
   const [candidateId, setCandidateId] = useState('');
@@ -72,16 +74,32 @@ export function VersionComparison() {
   useEffect(() => {
     let cancelled = false;
 
-    indexedDbExecutionRepository
-      .list()
-      .then((items) => {
+    Promise.all([
+      indexedDbExecutionRepository.list(),
+      listWorkspaceRecords<{ id: string; suite: EvaluationSuite }>('evaluationSuites'),
+    ])
+      .then(([items, storedSuites]) => {
         if (cancelled) return;
 
         setRecords(items);
+        const eligible = items.filter(
+          (item) =>
+            ['completed', 'failed', 'cancelled'].includes(item.execution.status) &&
+            Boolean(item.execution.completedAt),
+        );
 
-        if (items[0]) setBaselineId(items[0].execution.id);
+        if (eligible[0]) setBaselineId(eligible[0].execution.id);
 
-        if (items[1]) setCandidateId(items[1].execution.id);
+        if (eligible[1]) setCandidateId(eligible[1].execution.id);
+
+        const suiteMap = new Map(
+          [...initialEvaluationSuites, ...storedSuites.map((item) => item.suite)].map((item) => [
+            `${item.id}:v${item.version}`,
+            item,
+          ]),
+        );
+
+        setSuites([...suiteMap.values()]);
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
@@ -95,8 +113,12 @@ export function VersionComparison() {
       cancelled = true;
     };
   }, []);
-  const suite =
-    initialEvaluationSuites.find((item) => item.id === suiteId) ?? initialEvaluationSuites[0];
+  const suite = suites.find((item) => `${item.id}:v${item.version}` === suiteKey) ?? suites[0];
+  const eligibleRecords = records.filter(
+    (item) =>
+      ['completed', 'failed', 'cancelled'].includes(item.execution.status) &&
+      Boolean(item.execution.completedAt),
+  );
   const baselineRecord = records.find((item) => item.execution.id === baselineId);
   const candidateRecord = records.find((item) => item.execution.id === candidateId);
   const emptyRun: {
@@ -142,28 +164,56 @@ export function VersionComparison() {
   );
 
   const evaluationComparison = useMemo(() => {
+    if (!baselineRecord || !candidateRecord) return undefined;
+
     const baselineResult = evaluateExecution(
       baseline.execution.id,
       suite,
       baseline.events,
       baselineDuration,
+      undefined,
+      {
+        executionStatus: baseline.execution.status,
+        agentVersionId: baseline.execution.agentVersionId,
+        executionStartedAt: baseline.execution.startedAt,
+        executionCompletedAt: baseline.execution.completedAt,
+        configHash: baselineRecord.configHash,
+        algorithmVersion: baselineRecord?.algorithmVersion,
+      },
     );
     const candidateResult = evaluateExecution(
       candidate.execution.id,
       suite,
       candidate.events,
       candidateDuration,
+      undefined,
+      {
+        executionStatus: candidate.execution.status,
+        agentVersionId: candidate.execution.agentVersionId,
+        executionStartedAt: candidate.execution.startedAt,
+        executionCompletedAt: candidate.execution.completedAt,
+        configHash: candidateRecord.configHash,
+        algorithmVersion: candidateRecord?.algorithmVersion,
+      },
     );
 
     return compareEvaluations(baselineResult, candidateResult);
-  }, [baseline, baselineDuration, candidate, candidateDuration, suite]);
+  }, [
+    baseline,
+    baselineDuration,
+    baselineRecord,
+    candidate,
+    candidateDuration,
+    candidateRecord,
+    suite,
+  ]);
 
-  const passRateDelta = evaluationComparison.passRateDeltaPercentagePoints;
+  const passRateDelta = evaluationComparison?.passRateDeltaPercentagePoints ?? 0;
   const durationDelta = traceComparison.durationDeltaPercent;
-  const hasRegression = evaluationComparison.regressed.length > 0;
+  const hasRegression = (evaluationComparison?.regressed.length ?? 0) > 0;
   const durationIncreased = traceComparison.durationDeltaMs > 0;
 
-  if (!baselineRecord || !candidateRecord) {
+  if (!baselineRecord || !candidateRecord || !evaluationComparison) {
     return (
       <div className="min-h-screen bg-background p-6">
         {loadError ? (
@@ -174,8 +224,8 @@ export function VersionComparison() {
         <div className="mx-auto max-w-3xl rounded-lg border p-6">
           <h1 className="text-xl font-semibold">Version comparison</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Generate at least two persisted executions before comparing their traces and evaluation
-            outcomes.
+            Generate at least two completed, failed or cancelled executions before comparing traces
+            and evaluation outcomes.
           </p>
           <Button asChild className="mt-4">
             <Link href="/">Open execution explorer</Link>
@@ -207,13 +257,16 @@ export function VersionComparison() {
           <CardContent>
             <Field className="sm:max-w-md">
               <FieldLabel htmlFor="comparison-suite">Suite</FieldLabel>
-              <Select value={suiteId} onValueChange={setSuiteId}>
+              <Select value={suiteKey} onValueChange={setSuiteKey}>
                 <SelectTrigger id="comparison-suite">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {initialEvaluationSuites.map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
+                  {suites.map((item) => (
+                    <SelectItem
+                      key={`${item.id}:v${item.version}`}
+                      value={`${item.id}:v${item.version}`}
+                    >
                       {item.name} · v{item.version}
                     </SelectItem>
                   ))}
@@ -232,7 +285,7 @@ export function VersionComparison() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {records.map((record) => (
+                  {eligibleRecords.map((record) => (
                     <SelectItem key={record.execution.id} value={record.execution.id}>
                       {record.execution.id}
                     </SelectItem>
@@ -250,7 +303,7 @@ export function VersionComparison() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {records.map((record) => (
+                  {eligibleRecords.map((record) => (
                     <SelectItem key={record.execution.id} value={record.execution.id}>
                       {record.execution.id}
                     </SelectItem>

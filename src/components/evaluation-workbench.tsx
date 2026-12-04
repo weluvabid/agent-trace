@@ -17,7 +17,22 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
-import { Field, FieldLabel } from '@/components/ui/field';
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from '@/components/ui/field';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Select,
   SelectContent,
@@ -27,10 +42,16 @@ import {
 } from '@/components/ui/select';
 import type { ExecutionViewModel, SimulationRecord } from '@/runtime/contracts';
 import { indexedDbExecutionRepository } from '@/persistence/repository';
-import { listWorkspaceRecords, putWorkspaceRecord } from '@/persistence/workspace';
+import { addWorkspaceRecord, listWorkspaceRecords } from '@/persistence/workspace';
 import { evaluateExecution } from '@/evaluation/evaluate';
 import { initialEvaluationSuites } from '@/evaluation/suites';
-import type { Assertion, EvaluationResult, EvaluationSuite, TraceEventType } from '@/domain/model';
+import type {
+  Assertion,
+  EvaluationResult,
+  EvaluationSuite,
+  ExecutionStatus,
+  TraceEventType,
+} from '@/domain/model';
 
 type AssertionType = Assertion['type'];
 
@@ -97,10 +118,12 @@ function assertionValue(assertion: Assertion): string {
   }
 }
 
-function durationOf(scenario: ExecutionViewModel): number | undefined {
-  const completedAt = scenario.execution.completedAt;
+const terminalStatuses = new Set<ExecutionStatus>(['completed', 'failed', 'cancelled']);
 
-  if (!completedAt) {
+function durationOf(scenario: ExecutionViewModel): number | undefined {
+  const { completedAt, status } = scenario.execution;
+
+  if (!terminalStatuses.has(status) || !completedAt) {
     return undefined;
   }
 
@@ -129,36 +152,77 @@ export function EvaluationWorkbench() {
   const [results, setResults] = useState<readonly EvaluationResult[]>([]);
   const [activeResultId, setActiveResultId] = useState<string>();
   const [persistenceError, setPersistenceError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    const channel = new BroadcastChannel('agenttrace-workspace');
 
-    void Promise.all([
-      indexedDbExecutionRepository.list(),
+    const refreshExecutions = async (): Promise<void> => {
+      const storedRecords = await indexedDbExecutionRepository.list();
+
+      if (cancelled) return;
+
+      setRecords(storedRecords);
+      setExecutionId((current) =>
+        current && storedRecords.some((record) => record.execution.id === current)
+          ? current
+          : ((
+              storedRecords.find((record) => terminalStatuses.has(record.execution.status)) ??
+              storedRecords[0]
+            )?.execution.id ?? ''),
+      );
+    };
+
+    const handleWorkspaceUpdate = (): void => {
+      refreshExecutions().catch((cause: unknown) => {
+        if (!cancelled) {
+          setPersistenceError(
+            cause instanceof Error ? cause.message : 'Unable to refresh local executions.',
+          );
+        }
+      });
+    };
+
+    channel.addEventListener('message', handleWorkspaceUpdate);
+    Promise.all([
+      refreshExecutions(),
       listWorkspaceRecords<{ id: string; suite: EvaluationSuite }>('evaluationSuites'),
       listWorkspaceRecords<EvaluationResult>('evaluationResults'),
     ])
-      .then(([storedRecords, storedSuites, storedResults]) => {
+      .then(([, storedSuites, storedResults]) => {
         if (cancelled) return;
-
-        setRecords(storedRecords);
-
-        if (storedRecords[0]) setExecutionId(storedRecords[0].execution.id);
 
         if (storedSuites.length) {
           const restored = storedSuites.map((item) => item.suite);
+          const suiteMap = new Map(
+            [...initialEvaluationSuites, ...restored].map((item) => [
+              `${item.id}:v${item.version}`,
+              item,
+            ]),
+          );
 
-          setSuites([...initialEvaluationSuites, ...restored]);
+          setSuites([...suiteMap.values()]);
         }
 
-        setResults(storedResults);
+        setResults(
+          storedResults.sort(
+            (left, right) => Date.parse(right.evaluatedAt) - Date.parse(left.evaluatedAt),
+          ),
+        );
       })
-      .catch(() => {
-        if (!cancelled) setRecords([]);
+      .catch((cause: unknown) => {
+        if (!cancelled) {
+          setPersistenceError(
+            cause instanceof Error ? cause.message : 'Unable to load the local workspace.',
+          );
+        }
       });
 
     return () => {
       cancelled = true;
+      channel.removeEventListener('message', handleWorkspaceUpdate);
+      channel.close();
     };
   }, []);
 
@@ -210,7 +274,7 @@ export function EvaluationWorkbench() {
     setPersistenceError(null);
 
     try {
-      await putWorkspaceRecord('evaluationSuites', {
+      await addWorkspaceRecord('evaluationSuites', {
         id: `${nextSuite.id}:v${nextSuite.version}`,
         suite: nextSuite,
       });
@@ -236,12 +300,28 @@ export function EvaluationWorkbench() {
       return;
     }
 
-    const result = evaluateExecution(scenario.execution.id, suite, scenario.events, duration);
+    if (!storedRecord) return;
+
+    const result = evaluateExecution(
+      scenario.execution.id,
+      suite,
+      scenario.events,
+      duration,
+      undefined,
+      {
+        executionStatus: scenario.execution.status,
+        agentVersionId: scenario.execution.agentVersionId,
+        executionStartedAt: scenario.execution.startedAt,
+        executionCompletedAt: scenario.execution.completedAt,
+        configHash: storedRecord.configHash,
+        algorithmVersion: storedRecord.algorithmVersion,
+      },
+    );
 
     setPersistenceError(null);
 
     try {
-      await putWorkspaceRecord('evaluationResults', result);
+      await addWorkspaceRecord('evaluationResults', result);
     } catch (cause) {
       setPersistenceError(
         cause instanceof Error ? cause.message : 'Unable to persist evaluation result.',
@@ -270,6 +350,7 @@ export function EvaluationWorkbench() {
           </p>
         </div>
         <Button
+          type="button"
           onClick={() => {
             setDraftName('New evaluation suite');
             setDraftAssertions([newAssertion('required_event')]);
@@ -282,89 +363,154 @@ export function EvaluationWorkbench() {
       </section>
 
       <section className="grid gap-3 sm:grid-cols-3">
-        <Metric title="Suite versions" value={String(suites.length)} detail="Immutable snapshots" />
-        <Metric
-          title="Assertions"
-          value={String(suites.reduce((total, item) => total + item.assertions.length, 0))}
-          detail="Across suite versions"
-        />
-        <Metric
-          title="Session pass rate"
-          value={results.length ? `${Math.round((passCount / results.length) * 100)}%` : '—'}
-          detail={`${results.length} evaluations run`}
-        />
+        <Card className="py-4">
+          <CardContent>
+            <p className="text-xs text-muted-foreground">Suite versions</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums">{suites.length}</p>
+            <p className="mt-1 text-xs text-muted-foreground">Immutable snapshots</p>
+          </CardContent>
+        </Card>
+        <Card className="py-4">
+          <CardContent>
+            <p className="text-xs text-muted-foreground">Assertions</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums">
+              {suites.reduce((total, item) => total + item.assertions.length, 0)}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">Across suite versions</p>
+          </CardContent>
+        </Card>
+        <Card className="py-4">
+          <CardContent>
+            <p className="text-xs text-muted-foreground">Overall pass rate</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums">
+              {results.length ? `${Math.round((passCount / results.length) * 100)}%` : '—'}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {results.length} persisted evaluations
+            </p>
+          </CardContent>
+        </Card>
       </section>
 
-      {creating ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm">
+      <Dialog
+        open={creating}
+        onOpenChange={(open) => {
+          setCreating(open);
+
+          if (!open) {
+            setCreatingVersion(false);
+            setSaving(false);
+          }
+        }}
+      >
+        <DialogContent className="flex max-h-[90dvh] max-w-3xl flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="shrink-0 border-b px-6 py-5 text-left sm:px-7">
+            <DialogTitle>
               {creatingVersion
                 ? `Create ${suite.name} v${suite.version + 1}`
                 : 'Create evaluation suite'}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <Input
-              aria-label="Suite name"
-              value={draftName}
-              maxLength={80}
-              onChange={(event) => setDraftName(event.target.value)}
-              placeholder="Suite name"
-            />
-            {draftAssertions.map((assertion, index) => (
-              <AssertionEditor
-                key={index}
-                assertion={assertion}
-                onChange={(next) =>
-                  setDraftAssertions((current) =>
-                    current.map((item, itemIndex) => (itemIndex === index ? next : item)),
-                  )
-                }
-                onRemove={() =>
-                  setDraftAssertions((current) =>
-                    current.filter((_, itemIndex) => itemIndex !== index),
-                  )
-                }
-              />
-            ))}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  setDraftAssertions((current) => [...current, newAssertion('required_event')])
-                }
-              >
-                <Plus className="mr-1 size-3.5" /> Add assertion
-              </Button>
-              <div className="flex-1" />
-              <Button variant="ghost" onClick={() => setCreating(false)}>
+            </DialogTitle>
+            <DialogDescription>
+              Define deterministic checks for recorded agent behaviour. Saving creates an immutable
+              suite version.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setSaving(true);
+              saveSuite()
+                .catch((cause: unknown) => {
+                  setPersistenceError(
+                    cause instanceof Error ? cause.message : 'Unable to save evaluation suite.',
+                  );
+                })
+                .finally(() => setSaving(false));
+            }}
+          >
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5 sm:px-7">
+              <FieldSet>
+                <FieldLegend>Suite details</FieldLegend>
+                <FieldGroup>
+                  <Field>
+                    <FieldLabel htmlFor="evaluation-suite-name">Suite name</FieldLabel>
+                    <Input
+                      id="evaluation-suite-name"
+                      value={draftName}
+                      maxLength={80}
+                      onChange={(event) => setDraftName(event.target.value)}
+                      placeholder="e.g. Research quality baseline"
+                      required
+                    />
+                    <FieldDescription>
+                      {creatingVersion
+                        ? 'This creates a new immutable version; previous versions remain unchanged.'
+                        : 'Give this collection of behavioural checks a clear, reusable name.'}
+                    </FieldDescription>
+                  </Field>
+                </FieldGroup>
+              </FieldSet>
+              <FieldSet>
+                <FieldLegend>Assertions</FieldLegend>
+                <FieldDescription>
+                  Each assertion is evaluated against the selected execution trace.
+                </FieldDescription>
+                <FieldGroup className="gap-3">
+                  {draftAssertions.map((assertion, index) => (
+                    <AssertionEditor
+                      key={index}
+                      assertion={assertion}
+                      onChange={(next) =>
+                        setDraftAssertions((current) =>
+                          current.map((item, itemIndex) => (itemIndex === index ? next : item)),
+                        )
+                      }
+                      onRemove={() =>
+                        setDraftAssertions((current) =>
+                          current.filter((_, itemIndex) => itemIndex !== index),
+                        )
+                      }
+                    />
+                  ))}
+                  <div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        setDraftAssertions((current) => [
+                          ...current,
+                          newAssertion('required_event'),
+                        ])
+                      }
+                    >
+                      <Plus className="mr-1 size-3.5" /> Add assertion
+                    </Button>
+                  </div>
+                </FieldGroup>
+              </FieldSet>
+            </div>
+            <DialogFooter className="shrink-0 border-t px-6 py-4 sm:px-7">
+              <Button type="button" variant="ghost" onClick={() => setCreating(false)}>
                 Cancel
               </Button>
               <Button
+                type="submit"
                 disabled={
+                  saving ||
                   !draftName.trim() ||
                   draftAssertions.length === 0 ||
                   !draftAssertions.every(isAssertionValid)
                 }
-                onClick={() => {
-                  saveSuite().catch((cause: unknown) =>
-                    setPersistenceError(
-                      cause instanceof Error ? cause.message : 'Unable to save evaluation suite.',
-                    ),
-                  );
-                }}
               >
-                <Save className="mr-2 size-4" /> Save suite
+                <Save className="mr-2 size-4" />
+                {saving ? 'Saving…' : creatingVersion ? 'Save new version' : 'Save suite'}
               </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Saving creates a new suite snapshot. Existing versions and results are not edited.
-            </p>
-          </CardContent>
-        </Card>
-      ) : null}
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
         <Card>
@@ -448,9 +594,13 @@ export function EvaluationWorkbench() {
             </Button>
             {duration === undefined ? (
               <p className="flex gap-2 text-xs text-muted-foreground">
-                <AlertCircle className="size-4 shrink-0" /> This execution has no completion
-                timestamp. Incomplete executions cannot be evaluated until a completion timestamp is
-                available.
+                <AlertCircle className="size-4 shrink-0" />
+                {scenario.execution.status === 'waiting_approval'
+                  ? 'This execution is waiting for human approval. Resolve the request before evaluating its final outcome.'
+                  : scenario.execution.status === 'running' ||
+                      scenario.execution.status === 'queued'
+                    ? 'This execution is still in progress. Evaluation becomes available after it reaches a terminal state.'
+                    : 'This terminal execution has no recorded completion timestamp, so its duration cannot be evaluated.'}
               </p>
             ) : null}
             <Separator />
@@ -458,6 +608,7 @@ export function EvaluationWorkbench() {
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-medium">Assertions in v{suite.version}</p>
                 <Button
+                  type="button"
                   size="sm"
                   variant="outline"
                   onClick={() => {
@@ -487,16 +638,24 @@ export function EvaluationWorkbench() {
             <div className="space-y-2 border-t pt-3">
               <p className="text-xs font-medium">Version history</p>
               {versions.map((item) => (
-                <div
+                <Button
                   key={`${item.id}:v${item.version}`}
-                  className="flex items-center justify-between text-xs"
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-auto w-full justify-between px-2 py-2 text-xs"
+                  disabled={item.version === suite.version}
+                  onClick={() => {
+                    setSuiteKey(`${item.id}:v${item.version}`);
+                    setActiveResultId(undefined);
+                  }}
                 >
                   <span className="font-mono text-muted-foreground">v{item.version}</span>
                   <span>{item.assertions.length} assertions</span>
                   {item.version === suite.version ? (
                     <Badge variant="secondary">Selected</Badge>
                   ) : null}
-                </div>
+                </Button>
               ))}
             </div>
           </CardContent>
@@ -543,6 +702,29 @@ export function EvaluationWorkbench() {
                     <p className="mt-1 truncate font-mono text-xs">{activeResult.executionId}</p>
                   </div>
                 </div>
+                <div className="rounded-md border p-3 text-xs">
+                  <p className="font-medium">Evaluation provenance</p>
+                  <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+                    <div>
+                      <dt className="text-muted-foreground">Agent version</dt>
+                      <dd className="mt-0.5 break-all font-mono">
+                        {activeResult.agentVersionId ?? 'Legacy result'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">Evaluator</dt>
+                      <dd className="mt-0.5 font-mono">
+                        {activeResult.evaluatorVersion ?? 'Legacy result'}
+                      </dd>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <dt className="text-muted-foreground">Trace fingerprint</dt>
+                      <dd className="mt-0.5 break-all font-mono">
+                        {activeResult.traceFingerprint ?? 'Not captured for this result'}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
                 {activeResult.assertions.map((item, index) => (
                   <div key={`${activeResult.id}:${index}`} className="rounded-md border p-3">
                     <div className="flex items-center gap-2">
@@ -574,8 +756,8 @@ export function EvaluationWorkbench() {
                 <ClipboardCheck className="size-8 text-muted-foreground" />
                 <p className="mt-3 text-sm font-medium">No evaluation selected</p>
                 <p className="mt-1 max-w-xs text-xs text-muted-foreground">
-                  Choose a completed execution and run a suite to see deterministic pass/fail
-                  evidence.
+                  Choose a completed, failed or cancelled execution and run a suite to inspect
+                  deterministic pass/fail evidence.
                 </p>
               </div>
             )}
@@ -587,7 +769,7 @@ export function EvaluationWorkbench() {
         <CardHeader>
           <CardTitle className="text-sm">Evaluation history</CardTitle>
           <p className="text-xs text-muted-foreground">
-            Immutable result snapshots retained for this browser session.
+            Immutable result snapshots persisted in this browser.
           </p>
         </CardHeader>
         <CardContent>
@@ -626,18 +808,6 @@ export function EvaluationWorkbench() {
         only. No provider calls or model-generated judgements.
       </p>
     </div>
-  );
-}
-
-function Metric({ title, value, detail }: { title: string; value: string; detail: string }) {
-  return (
-    <Card className="py-4">
-      <CardContent>
-        <p className="text-xs text-muted-foreground">{title}</p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
-        <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
-      </CardContent>
-    </Card>
   );
 }
 

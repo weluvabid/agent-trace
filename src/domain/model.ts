@@ -111,4 +111,18 @@ export interface EvaluationResult {
   readonly evaluatedAt: string;
   readonly passed: boolean;
   readonly assertions: readonly AssertionResult[];
+  /** Version of the deterministic evaluator implementation. */
+  readonly evaluatorVersion?: string;
+  /** Execution identity captured when the evaluation was performed. */
+  readonly executionStatus?: ExecutionStatus;
+  readonly agentVersionId?: string;
+  readonly executionStartedAt?: string;
+  readonly executionCompletedAt?: string;
+  readonly durationMs?: number;
+  readonly configHash?: string;
+  readonly algorithmVersion?: string;
+  /** Stable fingerprint and immutable input snapshots for reproducibility. */
+  readonly traceFingerprint?: string;
+  readonly suiteSnapshot?: EvaluationSuite;
+  readonly traceSnapshot?: readonly TraceEvent[];
 }

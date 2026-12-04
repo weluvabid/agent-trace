@@ -1,5 +1,5 @@
 const DATABASE_NAME = 'agenttrace-workspace';
-const DATABASE_VERSION = 2;
+const DATABASE_VERSION = 3;
 
 async function openWorkspace(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -16,6 +16,7 @@ async function openWorkspace(): Promise<IDBDatabase> {
         ['evaluationSuites', 'id'],
         ['evaluationResults', 'id'],
         ['simulationCheckpoints', 'id'],
+        ['simulationRequests', 'id'],
       ] as const;
 
       for (const [name, keyPath] of stores) {

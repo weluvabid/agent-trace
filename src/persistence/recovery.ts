@@ -50,3 +50,40 @@ export function createInterruptedExecutionRecord(
 
   return withoutLease;
 }
+
+export function createWorkerFailureRecord(
+  record: SimulationRecord,
+  message: string,
+  completedAt: string,
+): SimulationRecord {
+  if (record.execution.status !== 'running') {
+    throw new Error(
+      `Only running executions can be failed after a worker crash; received "${record.execution.status}".`,
+    );
+  }
+
+  const event = {
+    id: `${record.execution.id}:worker-error`,
+    executionId: record.execution.id,
+    sequence: record.events.length,
+    timestamp: completedAt,
+    type: 'error' as const,
+    payload: {
+      code: 'WORKER_EXECUTION_FAILED',
+      retryable: true,
+      message,
+    },
+  };
+  const failed: SimulationRecord = {
+    ...record,
+    execution: {
+      ...record.execution,
+      status: transitionExecution(record.execution.status, 'failed'),
+      completedAt,
+    },
+    events: [...record.events, event],
+  };
+  const { workerLease: _workerLease, ...withoutLease } = failed;
+
+  return withoutLease;
+}

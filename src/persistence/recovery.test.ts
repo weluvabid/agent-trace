@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { SimulationRecord } from '../runtime/contracts';
-import { createInterruptedExecutionRecord, isWorkerLeaseStale } from './recovery';
+import {
+  createInterruptedExecutionRecord,
+  createWorkerFailureRecord,
+  isWorkerLeaseStale,
+} from './recovery';
 
 const runningRecord: SimulationRecord = {
   execution: {
@@ -43,6 +47,42 @@ describe('worker lease recovery', () => {
       payload: { code: 'WORKER_INTERRUPTED', retryable: true },
     });
     expect(recovered.workerLease).toBeUndefined();
+  });
+
+  it('finalises a known running execution immediately after a worker failure', () => {
+    const failed = createWorkerFailureRecord(
+      runningRecord,
+      'Worker terminated unexpectedly.',
+      '2026-12-04T10:01:00.000Z',
+    );
+
+    expect(failed.execution.status).toBe('failed');
+    expect(failed.execution.completedAt).toBe('2026-12-04T10:01:00.000Z');
+    expect(failed.events).toHaveLength(1);
+    expect(failed.events[0]).toMatchObject({
+      id: 'execution-1:worker-error',
+      sequence: 0,
+      type: 'error',
+      payload: {
+        code: 'WORKER_EXECUTION_FAILED',
+        retryable: true,
+        message: 'Worker terminated unexpectedly.',
+      },
+    });
+    expect(failed.workerLease).toBeUndefined();
+  });
+
+  it('does not apply worker-failure finalisation to an already terminal execution', () => {
+    expect(() =>
+      createWorkerFailureRecord(
+        {
+          ...runningRecord,
+          execution: { ...runningRecord.execution, status: 'failed' },
+        },
+        'Worker terminated unexpectedly.',
+        '2026-12-04T10:01:00.000Z',
+      ),
+    ).toThrow(/Only running executions/);
   });
 
   it('does not recover terminal or approval-waiting executions', () => {

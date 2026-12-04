@@ -53,19 +53,6 @@ IndexedDB survives reloads, but a Web Worker is not a durable background process
 
 Clearing site data removes the local workspace. Data is not synchronized between browsers or devices.
 
-## Provider boundary
-
-`POST /api/runtime/provider` is a server-side fixture boundary reserved for a future Groq adapter. It returns a clearly labelled fixture decision and does not make an outbound provider request. `GROQ_API_KEY` is read only on the server and is not required for local simulation. Do not expose it through a `NEXT_PUBLIC_` variable.
-
-Actual Groq inference, streaming, provider health checks and automatic provider failover are intentionally not implemented in this release.
-
 ## Simulation configuration
 
 The runtime supports a seed, execution count, step bound, tool failure probability, approval probability, mean tool latency, latency dispersion, environmental degradation probability and bounded retry policy. Population statistics include completion/failure rates, mean/median/P95 duration and Wilson confidence intervals.
-
-## Limitations
-
-- The local simulator models execution mechanics; it is not an offline language model.
-- Simulation tool results are synthetic and must not be interpreted as production measurements.
-- The current repository does not provide multi-device synchronization, authentication or remote persistence.
-- The provider route is a fixture only; no Groq SDK or network integration is present.

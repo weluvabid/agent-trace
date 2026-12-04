@@ -2,7 +2,11 @@
 
 import { resolveApproval, resumeApprovedExecution } from '../domain/approval';
 import { transitionExecution } from '../domain/state-machine';
-import { indexedDbExecutionRepository } from '../persistence/repository';
+import {
+  claimSimulationRequest,
+  finishSimulationRequest,
+  indexedDbExecutionRepository,
+} from '../persistence/repository';
 import { withExecutionLock } from '../persistence/ownership';
 import { putWorkspaceRecord } from '../persistence/workspace';
 import { DEFAULT_SIMULATION_CONFIG, validateSimulationConfig } from '../runtime/contracts';
@@ -55,9 +59,9 @@ async function persistRecord(record: SimulationRecord, insert: boolean): Promise
         })();
 
   if (insert) {
-    await indexedDbExecutionRepository.insert(persisted);
+    await indexedDbExecutionRepository.insert(persisted, ownerRequestId);
   } else {
-    await indexedDbExecutionRepository.update(persisted);
+    await indexedDbExecutionRepository.update(persisted, ownerRequestId);
   }
 
   if (persisted.execution.status === 'running') {
@@ -110,14 +114,23 @@ async function startSimulation(
   let completedCount = 0;
 
   if (active.has(command.requestId)) {
-    createRequestError(command.requestId, new Error('Duplicate simulation request ID.'));
-
     return;
   }
 
-  active.set(command.requestId, true);
-
   try {
+    const claim = await claimSimulationRequest(command.requestId);
+
+    if (!claim.claimed) {
+      post({
+        type: 'command.accepted',
+        requestId: command.requestId,
+        executionId: claim.existing?.executionIds[0],
+      });
+
+      return;
+    }
+
+    active.set(command.requestId, true);
     validateSimulationConfig(config);
 
     for (let offset = 0; offset < config.executionCount; offset += batchSize) {
@@ -239,6 +252,7 @@ async function startSimulation(
       await delay(0);
     }
 
+    await finishSimulationRequest(command.requestId, 'completed');
     post({
       type: 'command.accepted',
       requestId: command.requestId,
@@ -249,6 +263,18 @@ async function startSimulation(
       await failInterruptedRecord(command.requestId, error);
     } catch (persistenceError) {
       createRequestError(command.requestId, persistenceError);
+    }
+
+    if (active.has(command.requestId)) {
+      try {
+        await finishSimulationRequest(
+          command.requestId,
+          'failed',
+          error instanceof Error ? error.message : 'Unknown simulation failure.',
+        );
+      } catch (persistenceError) {
+        createRequestError(command.requestId, persistenceError);
+      }
     }
 
     createRequestError(command.requestId, error);

@@ -11,37 +11,33 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
-import { demoScenarios } from '@/demo/scenarios';
 
-const walkthrough = [
+const presets = [
   {
-    scenarioId: 'successful-research',
     step: '01',
-    eyebrow: 'TRACE INSPECTION',
-    title: 'Start with a successful execution',
+    eyebrow: 'HEALTHY EXECUTION',
+    title: 'Successful research',
     description:
-      'Follow the request through planning, knowledge retrieval, evidence inspection and the final response.',
-    outcome: 'Understand the shape of a healthy agent run.',
+      'Run a low-failure research task and inspect planning, retrieval, tool results and final output.',
+    outcome: 'Understand the normal execution path.',
     icon: CheckCircle2,
   },
   {
-    scenarioId: 'tool-retry-recovery',
     step: '02',
-    eyebrow: 'FAILURE INVESTIGATION',
-    title: 'Inspect a tool failure and recovery',
+    eyebrow: 'RESILIENCE',
+    title: 'Tool failure and recovery',
     description:
-      'Find the timeout, inspect the retry attempt, and verify that the execution recovered without hiding the original failure.',
-    outcome: 'Understand how failures remain visible in the trace.',
+      'Increase tool failure probability, keep retries bounded and inspect recovered and exhausted retry paths.',
+    outcome: 'Understand how retries affect reliability and latency.',
     icon: Wrench,
   },
   {
-    scenarioId: 'approval-regression',
     step: '03',
     eyebrow: 'HUMAN CONTROL',
-    title: 'Resolve approval, then inspect a regression',
+    title: 'Approval-gated execution',
     description:
-      'Approve or reject a pending action in the inspector. Then compare the baseline and candidate agent versions.',
-    outcome: 'See the execution lifecycle connect to version quality.',
+      'Increase approval probability, resolve a persisted approval request and resume the same execution.',
+    outcome: 'Understand the state machine and durable intervention history.',
     icon: GitCompareArrows,
   },
 ] as const;
@@ -56,51 +52,37 @@ export default function ScenariosPage() {
           </Link>
         </Button>
         <Separator orientation="vertical" className="h-5" />
-        <span className="text-sm font-medium">Guided demo</span>
+        <span className="text-sm font-medium">Simulation playbook</span>
         <Badge variant="outline" className="ml-auto">
-          No API keys required
+          Browser runtime
         </Badge>
       </header>
-
       <div className="mx-auto max-w-5xl space-y-8 p-4 sm:p-6 lg:p-8">
         <section className="max-w-3xl">
           <p className="text-xs font-semibold tracking-wider text-muted-foreground">
-            AGENTTRACE / PRODUCT WALKTHROUGH
+            AGENTTRACE / SIMULATION PLAYBOOK
           </p>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
-            From execution to regression
+            Explore agent behaviour, not canned traces
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            Explore the core observability workflow in three reproducible scenarios. Every run is
-            deterministic and simulated; no external inference provider is called.
+            These are configuration recipes for the local stochastic runtime. Each run generates new
+            events from a reproducible seed and persists the result in this browser.
           </p>
+          <Button asChild className="mt-4">
+            <Link href="/">
+              Configure and run simulations <ArrowRight className="ml-2 size-4" />
+            </Link>
+          </Button>
         </section>
-
-        <section className="space-y-3" aria-labelledby="walkthrough-heading">
-          <div>
-            <h2 id="walkthrough-heading" className="text-base font-semibold">
-              Follow the walkthrough
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Start anywhere. Each step opens the relevant execution with its trace data.
-            </p>
-          </div>
-
+        <section className="space-y-3">
+          <h2 className="text-base font-semibold">Simulation recipes</h2>
           <div className="space-y-3">
-            {walkthrough.map((step) => {
-              const scenario = demoScenarios.find((item) => item.id === step.scenarioId);
-
-              if (!scenario) {
-                return null;
-              }
-
-              const Icon = step.icon;
-              const toolCalls = scenario.events.filter(
-                (event) => event.type === 'tool_call',
-              ).length;
+            {presets.map((preset) => {
+              const Icon = preset.icon;
 
               return (
-                <Card key={step.scenarioId} className="gap-0 py-0">
+                <Card key={preset.step} className="gap-0 py-0">
                   <CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-5">
                     <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border bg-muted">
                       <Icon className="size-5 text-muted-foreground" />
@@ -108,26 +90,20 @@ export default function ScenariosPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-[11px] text-muted-foreground">
-                          STEP {step.step}
+                          RECIPE {preset.step}
                         </span>
-                        <Badge variant="secondary">{step.eyebrow}</Badge>
-                        <Badge variant="outline">Simulated</Badge>
+                        <Badge variant="secondary">{preset.eyebrow}</Badge>
                       </div>
-                      <h3 className="mt-1 font-semibold">{step.title}</h3>
-                      <p className="mt-1 text-sm text-muted-foreground">{step.description}</p>
-                      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-muted-foreground">
-                        <span>{scenario.execution.id}</span>
-                        <span>{scenario.events.length} events</span>
-                        <span>{toolCalls} tool calls</span>
-                      </div>
+                      <h3 className="mt-1 font-semibold">{preset.title}</h3>
+                      <p className="mt-1 text-sm text-muted-foreground">{preset.description}</p>
                       <p className="mt-2 text-xs text-muted-foreground">
-                        <span className="font-medium text-foreground">Look for:</span>{' '}
-                        {step.outcome}
+                        <span className="font-medium text-foreground">Investigate:</span>{' '}
+                        {preset.outcome}
                       </p>
                     </div>
-                    <Button asChild variant="outline" className="shrink-0 gap-2">
-                      <Link href={`/executions/${scenario.execution.id}`}>
-                        Inspect execution <ArrowRight className="size-4" />
+                    <Button asChild variant="outline" className="shrink-0">
+                      <Link href="/">
+                        Configure <ArrowRight className="ml-2 size-4" />
                       </Link>
                     </Button>
                   </CardContent>
@@ -136,64 +112,46 @@ export default function ScenariosPage() {
             })}
           </div>
         </section>
-
-        <section className="space-y-3" aria-labelledby="quality-heading">
-          <div>
-            <h2 id="quality-heading" className="text-base font-semibold">
-              Continue into quality analysis
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              These workbenches use the same deterministic demo dataset.
-            </p>
-          </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            <Card>
-              <CardHeader className="pb-2">
-                <div className="flex size-9 items-center justify-center rounded-md border bg-muted">
-                  <ShieldCheck className="size-4 text-muted-foreground" />
-                </div>
-                <CardTitle className="text-sm">Evaluate an execution</CardTitle>
-                <p className="text-sm text-muted-foreground">
-                  Run versioned deterministic assertions against a completed trace and inspect
-                  assertion-level evidence.
-                </p>
-              </CardHeader>
-              <CardContent>
-                <Button asChild variant="outline" className="w-full justify-between">
-                  <Link href="/evaluations">
-                    Open evaluation workbench <ArrowRight className="size-4" />
-                  </Link>
-                </Button>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <div className="flex size-9 items-center justify-center rounded-md border bg-muted">
-                  <GitCompareArrows className="size-4 text-muted-foreground" />
-                </div>
-                <CardTitle className="text-sm">Compare agent versions</CardTitle>
-                <p className="text-sm text-muted-foreground">
-                  Compare paired baseline and candidate runs for structural changes and behavioural
-                  regressions.
-                </p>
-              </CardHeader>
-              <CardContent>
-                <Button asChild variant="outline" className="w-full justify-between">
-                  <Link href="/compare">
-                    Open version comparison <ArrowRight className="size-4" />
-                  </Link>
-                </Button>
-              </CardContent>
-            </Card>
-          </div>
+        <section className="grid gap-3 md:grid-cols-2">
+          <Card>
+            <CardHeader className="pb-2">
+              <ShieldCheck className="size-5 text-muted-foreground" />
+              <CardTitle className="text-sm">Evaluate generated executions</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Run versioned deterministic assertions against persisted traces.
+              </p>
+            </CardHeader>
+            <CardContent>
+              <Button asChild variant="outline" className="w-full justify-between">
+                <Link href="/evaluations">
+                  Open evaluation workbench <ArrowRight className="size-4" />
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="pb-2">
+              <GitCompareArrows className="size-5 text-muted-foreground" />
+              <CardTitle className="text-sm">Compare executions</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Compare generated traces and behavioural evaluation outcomes.
+              </p>
+            </CardHeader>
+            <CardContent>
+              <Button asChild variant="outline" className="w-full justify-between">
+                <Link href="/compare">
+                  Open comparison workbench <ArrowRight className="size-4" />
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
         </section>
-
         <div className="rounded-lg border bg-card/50 p-4">
-          <p className="text-xs font-semibold">Demo boundary</p>
+          <p className="text-xs font-semibold">Simulation boundary</p>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Scenario events and comparison runs are fixtures. Approval actions mutate only the
-            inspector's in-memory simulation state. No provider calls, external side effects or
-            persistent execution records are created.
+            The local runtime models agent execution mechanics using seeded probabilities and
+            synthetic tools. It is not an LLM and its generated quality scores are not real-world
+            model measurements. Records are stored locally in IndexedDB.
           </p>
         </div>
       </div>

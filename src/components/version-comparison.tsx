@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import {
@@ -20,14 +20,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { compareEvaluations, compareTraces } from '@/comparison/compare';
-import { comparisonBaseline, comparisonCandidate } from '@/demo/comparison';
+import { indexedDbExecutionRepository } from '@/persistence/repository';
+import type { SimulationRecord } from '@/runtime/contracts';
+import type { Execution, TraceEvent } from '@/domain/model';
 import { initialEvaluationSuites } from '@/evaluation/suites';
 import { evaluateExecution } from '@/evaluation/evaluate';
-
-const runs = {
-  baseline: comparisonBaseline,
-  candidate: comparisonCandidate,
-} as const;
 
 function durationMs(startedAt: string, completedAt?: string): number {
   if (!completedAt) {
@@ -60,13 +57,72 @@ function assertionLabel(
 
 export function VersionComparison() {
   const [suiteId, setSuiteId] = useState(initialEvaluationSuites[0].id);
-  const [baselineId, setBaselineId] = useState<'baseline' | 'candidate'>('baseline');
-  const [candidateId, setCandidateId] = useState<'baseline' | 'candidate'>('candidate');
+  const [records, setRecords] = useState<SimulationRecord[]>([]);
+  const [baselineId, setBaselineId] = useState('');
+  const [candidateId, setCandidateId] = useState('');
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    indexedDbExecutionRepository
+      .list()
+      .then((items) => {
+        if (cancelled) return;
+
+        setRecords(items);
+
+        if (items[0]) setBaselineId(items[0].execution.id);
+
+        if (items[1]) setCandidateId(items[1].execution.id);
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) {
+          setLoadError(
+            cause instanceof Error ? cause.message : 'Unable to load persisted executions.',
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const suite =
     initialEvaluationSuites.find((item) => item.id === suiteId) ?? initialEvaluationSuites[0];
-
-  const baseline = runs[baselineId];
-  const candidate = runs[candidateId];
+  const baselineRecord = records.find((item) => item.execution.id === baselineId);
+  const candidateRecord = records.find((item) => item.execution.id === candidateId);
+  const emptyRun: {
+    readonly agentName: string;
+    readonly agentVersion: string;
+    readonly configurationHash: string;
+    readonly execution: Execution;
+    readonly events: readonly TraceEvent[];
+  } = {
+    agentName: 'No execution selected',
+    agentVersion: '—',
+    configurationHash: '—',
+    execution: {
+      id: '',
+      agentVersionId: '',
+      status: 'queued',
+      startedAt: new Date(0).toISOString(),
+      isSimulated: true,
+    },
+    events: [],
+  };
+  const toRun = (record: SimulationRecord | undefined) =>
+    record
+      ? {
+          agentName: 'Local simulated agent',
+          agentVersion: '1.0.0',
+          configurationHash: record.configHash,
+          execution: record.execution,
+          events: record.events,
+        }
+      : emptyRun;
+  const baseline = toRun(baselineRecord);
+  const candidate = toRun(candidateRecord);
   const baselineDuration = durationMs(baseline.execution.startedAt, baseline.execution.completedAt);
   const candidateDuration = durationMs(
     candidate.execution.startedAt,
@@ -100,6 +156,28 @@ export function VersionComparison() {
   const hasRegression = evaluationComparison.regressed.length > 0;
   const durationIncreased = traceComparison.durationDeltaMs > 0;
 
+  if (!baselineRecord || !candidateRecord) {
+    return (
+      <main className="min-h-screen bg-background p-6">
+        {loadError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {loadError}
+          </p>
+        ) : null}
+        <div className="mx-auto max-w-3xl rounded-lg border p-6">
+          <h1 className="text-xl font-semibold">Version comparison</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Generate at least two persisted executions before comparing their traces and evaluation
+            outcomes.
+          </p>
+          <Button asChild className="mt-4">
+            <Link href="/">Open execution explorer</Link>
+          </Button>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-background">
       <header className="flex h-14 items-center gap-3 border-b px-4 sm:px-6">
@@ -118,10 +196,10 @@ export function VersionComparison() {
       <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 lg:p-8">
         <section>
           <p className="text-xs text-muted-foreground">QUALITY / REGRESSION ANALYSIS</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">Compare agent versions</h1>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight">Compare executions</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            Compare equivalent inputs across two immutable demo runs. Structural trace changes and
-            evaluation outcomes are calculated from the underlying events.
+            Compare persisted local executions. Structural trace changes and evaluation outcomes are
+            calculated from the underlying events.
           </p>
         </section>
 
@@ -154,31 +232,37 @@ export function VersionComparison() {
         <section className="grid gap-3 md:grid-cols-2">
           <div className="space-y-2">
             <label className="block text-xs font-medium" htmlFor="baseline-version">
-              Baseline agent version
+              Baseline execution
             </label>
             <select
               id="baseline-version"
               value={baselineId}
-              onChange={(event) => setBaselineId(event.target.value as 'baseline' | 'candidate')}
+              onChange={(event) => setBaselineId(event.target.value)}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <option value="baseline">Research Assistant · v1.4.2</option>
-              <option value="candidate">Research Assistant · v1.5.0</option>
+              {records.map((record) => (
+                <option key={record.execution.id} value={record.execution.id}>
+                  {record.execution.id}
+                </option>
+              ))}
             </select>
             <RunCard run={baseline} duration={baselineDuration} label="Baseline" />
           </div>
           <div className="space-y-2">
             <label className="block text-xs font-medium" htmlFor="candidate-version">
-              Candidate agent version
+              Candidate execution
             </label>
             <select
               id="candidate-version"
               value={candidateId}
-              onChange={(event) => setCandidateId(event.target.value as 'baseline' | 'candidate')}
+              onChange={(event) => setCandidateId(event.target.value)}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <option value="baseline">Research Assistant · v1.4.2</option>
-              <option value="candidate">Research Assistant · v1.5.0</option>
+              {records.map((record) => (
+                <option key={record.execution.id} value={record.execution.id}>
+                  {record.execution.id}
+                </option>
+              ))}
             </select>
             <RunCard run={candidate} duration={candidateDuration} label="Candidate" />
           </div>
@@ -307,8 +391,8 @@ export function VersionComparison() {
         <div className="rounded-lg border border-border bg-card/50 p-4">
           <p className="text-xs font-semibold">Interpretation boundary</p>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            These are deterministic, paired simulator fixtures using the same input and evaluation
-            suite. They demonstrate how a regression is detected; they are not measurements from a
+            These are persisted local simulation executions. Structural trace changes and evaluation
+            outcomes are calculated from their recorded events. They are not measurements from a
             live provider or a statistical claim about production traffic.
           </p>
         </div>
@@ -322,7 +406,13 @@ function RunCard({
   duration,
   label,
 }: {
-  readonly run: (typeof runs)[keyof typeof runs];
+  readonly run: {
+    readonly agentName: string;
+    readonly agentVersion: string;
+    readonly configurationHash: string;
+    readonly execution: { readonly id: string };
+    readonly events: readonly TraceEvent[];
+  };
   readonly duration: number;
   readonly label: string;
 }) {

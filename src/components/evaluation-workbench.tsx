@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   AlertCircle,
@@ -18,7 +18,9 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
-import { demoScenarios } from '@/demo/scenarios';
+import type { ExecutionViewModel, SimulationRecord } from '@/runtime/contracts';
+import { indexedDbExecutionRepository } from '@/persistence/repository';
+import { listWorkspaceRecords, putWorkspaceRecord } from '@/persistence/workspace';
 import { evaluateExecution } from '@/evaluation/evaluate';
 import { initialEvaluationSuites } from '@/evaluation/suites';
 import type { Assertion, EvaluationResult, EvaluationSuite, TraceEventType } from '@/domain/model';
@@ -88,7 +90,7 @@ function assertionValue(assertion: Assertion): string {
   }
 }
 
-function durationOf(scenario: (typeof demoScenarios)[number]): number | undefined {
+function durationOf(scenario: ExecutionViewModel): number | undefined {
   const completedAt = scenario.execution.completedAt;
 
   if (!completedAt) {
@@ -111,18 +113,72 @@ export function EvaluationWorkbench() {
   const [suiteKey, setSuiteKey] = useState(
     `${initialEvaluationSuites[0].id}:v${initialEvaluationSuites[0].version}`,
   );
-  const [executionId, setExecutionId] = useState(demoScenarios[0].execution.id);
+  const [records, setRecords] = useState<SimulationRecord[]>([]);
+  const [executionId, setExecutionId] = useState('');
   const [creating, setCreating] = useState(false);
   const [creatingVersion, setCreatingVersion] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [draftAssertions, setDraftAssertions] = useState<readonly Assertion[]>([]);
   const [results, setResults] = useState<readonly EvaluationResult[]>([]);
   const [activeResultId, setActiveResultId] = useState<string>();
+  const [persistenceError, setPersistenceError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void Promise.all([
+      indexedDbExecutionRepository.list(),
+      listWorkspaceRecords<{ id: string; suite: EvaluationSuite }>('evaluationSuites'),
+      listWorkspaceRecords<EvaluationResult>('evaluationResults'),
+    ])
+      .then(([storedRecords, storedSuites, storedResults]) => {
+        if (cancelled) return;
+
+        setRecords(storedRecords);
+
+        if (storedRecords[0]) setExecutionId(storedRecords[0].execution.id);
+
+        if (storedSuites.length) {
+          const restored = storedSuites.map((item) => item.suite);
+
+          setSuites([...initialEvaluationSuites, ...restored]);
+        }
+
+        setResults(storedResults);
+      })
+      .catch(() => {
+        if (!cancelled) setRecords([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const suite = suites.find((item) => `${item.id}:v${item.version}` === suiteKey) ?? suites[0];
-  const scenario =
-    demoScenarios.find((item) => item.execution.id === executionId) ?? demoScenarios[0];
-  const duration = durationOf(scenario);
+  const storedRecord = records.find((item) => item.execution.id === executionId);
+  const scenario: ExecutionViewModel = storedRecord
+    ? {
+        id: storedRecord.execution.id,
+        title: 'Generated local execution',
+        description: `Seed ${storedRecord.seed} · ${storedRecord.algorithmVersion}`,
+        execution: storedRecord.execution,
+        events: storedRecord.events,
+      }
+    : {
+        id: 'no-execution',
+        title: 'No persisted execution selected',
+        description: 'Run a simulation from the execution explorer first.',
+        execution: {
+          id: '',
+          agentVersionId: '',
+          status: 'queued',
+          startedAt: new Date(0).toISOString(),
+          isSimulated: true,
+        },
+        events: [],
+      };
+  const duration = storedRecord ? durationOf(scenario) : undefined;
   const activeResult = results.find((result) => result.id === activeResultId);
   const versions = useMemo(
     () => suites.filter((item) => item.id === suite.id).sort((a, b) => b.version - a.version),
@@ -130,7 +186,7 @@ export function EvaluationWorkbench() {
   );
   const passCount = results.filter((result) => result.passed).length;
 
-  function saveSuite() {
+  async function saveSuite(): Promise<void> {
     const name = draftName.trim();
 
     if (!name || draftAssertions.length === 0) {
@@ -144,6 +200,21 @@ export function EvaluationWorkbench() {
       assertions: draftAssertions.map((item) => ({ ...item })),
     };
 
+    setPersistenceError(null);
+
+    try {
+      await putWorkspaceRecord('evaluationSuites', {
+        id: `${nextSuite.id}:v${nextSuite.version}`,
+        suite: nextSuite,
+      });
+    } catch (cause) {
+      setPersistenceError(
+        cause instanceof Error ? cause.message : 'Unable to save evaluation suite.',
+      );
+
+      return;
+    }
+
     setSuites((current) => [...current, nextSuite]);
     setSuiteKey(`${nextSuite.id}:v${nextSuite.version}`);
     setCreating(false);
@@ -153,12 +224,24 @@ export function EvaluationWorkbench() {
     setActiveResultId(undefined);
   }
 
-  function runEvaluation() {
+  async function runEvaluation(): Promise<void> {
     if (duration === undefined) {
       return;
     }
 
     const result = evaluateExecution(scenario.execution.id, suite, scenario.events, duration);
+
+    setPersistenceError(null);
+
+    try {
+      await putWorkspaceRecord('evaluationResults', result);
+    } catch (cause) {
+      setPersistenceError(
+        cause instanceof Error ? cause.message : 'Unable to persist evaluation result.',
+      );
+
+      return;
+    }
 
     setResults((current) => [result, ...current]);
     setActiveResultId(result.id);
@@ -166,6 +249,11 @@ export function EvaluationWorkbench() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 lg:p-8">
+      {persistenceError ? (
+        <p role="alert" className="text-sm text-destructive">
+          {persistenceError}
+        </p>
+      ) : null}
       <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs text-muted-foreground">QUALITY / EVALUATION</p>
@@ -253,7 +341,13 @@ export function EvaluationWorkbench() {
                   draftAssertions.length === 0 ||
                   !draftAssertions.every(isAssertionValid)
                 }
-                onClick={saveSuite}
+                onClick={() => {
+                  saveSuite().catch((cause: unknown) =>
+                    setPersistenceError(
+                      cause instanceof Error ? cause.message : 'Unable to save evaluation suite.',
+                    ),
+                  );
+                }}
               >
                 <Save className="mr-2 size-4" /> Save suite
               </Button>
@@ -300,9 +394,9 @@ export function EvaluationWorkbench() {
                 }}
                 className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
               >
-                {demoScenarios.map((item) => (
+                {records.map((item) => (
                   <option key={item.execution.id} value={item.execution.id}>
-                    {item.title} · {item.execution.id}
+                    {item.execution.id} · {item.execution.status.replaceAll('_', ' ')}
                   </option>
                 ))}
               </select>
@@ -321,7 +415,17 @@ export function EvaluationWorkbench() {
                   : `${duration.toLocaleString()} ms`}
               </p>
             </div>
-            <Button className="w-full" disabled={duration === undefined} onClick={runEvaluation}>
+            <Button
+              className="w-full"
+              disabled={duration === undefined}
+              onClick={() => {
+                runEvaluation().catch((cause: unknown) =>
+                  setPersistenceError(
+                    cause instanceof Error ? cause.message : 'Unable to persist evaluation result.',
+                  ),
+                );
+              }}
+            >
               <ClipboardCheck className="mr-2 size-4" /> Run evaluation
             </Button>
             {duration === undefined ? (

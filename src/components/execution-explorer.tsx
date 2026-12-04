@@ -1,25 +1,21 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
   ArrowDownUp,
-  ArrowUpRight,
   Bot,
-  CheckCircle2,
-  CircleAlert,
-  Clock3,
-  Command,
   GitCompareArrows,
   Search,
   ShieldCheck,
   Workflow,
+  Play,
+  RefreshCw,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import {
@@ -30,111 +26,224 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { demoScenarios } from '@/demo/scenarios';
+import { indexedDbExecutionRepository } from '@/persistence/repository';
+import { DEFAULT_SIMULATION_CONFIG } from '@/runtime/contracts';
+import type { RuntimeMessage, SimulationRecord } from '@/runtime/contracts';
+import { SimulationWorkerClient } from '@/runtime/worker-client';
+import { analysePopulation, wilsonInterval } from '@/runtime/statistics';
 
-type StatusFilter = 'all' | 'completed' | 'waiting_approval';
+type StatusFilter = 'all' | 'completed' | 'failed' | 'waiting_approval' | 'running';
 
-function durationMs(startedAt: string, completedAt?: string): number | undefined {
-  if (!completedAt) {
-    return undefined;
+function durationLabel(record: SimulationRecord): string {
+  if (!record.execution.completedAt) {
+    return record.execution.status === 'waiting_approval' ? 'Awaiting approval' : 'In progress';
   }
 
-  const duration = Date.parse(completedAt) - Date.parse(startedAt);
+  const duration =
+    Date.parse(record.execution.completedAt) - Date.parse(record.execution.startedAt);
 
-  return Number.isFinite(duration) && duration >= 0 ? duration : undefined;
+  return duration < 1000 ? `${duration}ms` : `${(duration / 1000).toFixed(2)}s`;
 }
 
-function formatDuration(duration: number | undefined): string {
-  if (duration === undefined) {
-    return 'In progress';
-  }
+function outcomeLabel(record: SimulationRecord): string {
+  if (record.execution.status === 'waiting_approval') return 'Approval required';
 
-  return duration < 1_000 ? `${duration}ms` : `${(duration / 1_000).toFixed(2)}s`;
-}
+  if (record.execution.status === 'failed') return 'Execution failed';
 
-function statusLabel(status: string): string {
-  return status.replaceAll('_', ' ');
-}
+  if (record.events.some((event) => event.type === 'error')) return 'Recovered after tool error';
 
-function outcomeLabel(events: (typeof demoScenarios)[number]['events']): string {
-  const lastOutput = [...events].reverse().find((event) => event.type === 'output');
-
-  if (lastOutput) {
-    return 'Output recorded';
-  }
-
-  if (events.some((event) => event.type === 'approval_requested')) {
-    return 'Approval pending';
-  }
-
-  if (events.some((event) => event.type === 'error')) {
-    return 'Recovered after error';
-  }
+  if (record.events.some((event) => event.type === 'output')) return 'Output produced';
 
   return 'No output';
 }
 
-const executions = demoScenarios.map((scenario) => ({
-  ...scenario,
-  duration: durationMs(scenario.execution.startedAt, scenario.execution.completedAt),
-  tools: scenario.events.filter((event) => event.type === 'tool_call').length,
-  searchText: [
-    scenario.execution.id,
-    scenario.title,
-    scenario.description,
-    scenario.execution.agentVersionId,
-    ...scenario.events.map((event) => event.type),
-    ...scenario.events.map((event) =>
-      typeof event.payload === 'object' && event.payload !== null && 'tool' in event.payload
-        ? String(event.payload.tool)
-        : '',
-    ),
-  ]
-    .join(' ')
-    .toLowerCase(),
-}));
+function statusVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
+  if (status === 'completed') return 'default';
+
+  if (status === 'failed') return 'destructive';
+
+  if (status === 'waiting_approval') return 'outline';
+
+  return 'secondary';
+}
 
 export function ExecutionExplorer() {
+  const [records, setRecords] = useState<SimulationRecord[]>([]);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [newestFirst, setNewestFirst] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [executionCount, setExecutionCount] = useState(5);
+  const [inputText, setInputText] = useState(
+    'Research the refund policy and summarise the relevant evidence.',
+  );
+  const [seed, setSeed] = useState(48291);
+  const [failureProbability, setFailureProbability] = useState(8);
+  const [approvalProbability, setApprovalProbability] = useState(10);
+  const [maxRetries, setMaxRetries] = useState(2);
+  const [progress, setProgress] = useState<{ completed: number; total: number } | null>(null);
+  const [activeExecutionId, setActiveExecutionId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const workerRef = useRef<SimulationWorkerClient | null>(null);
+  const bootstrapStarted = useRef(false);
+  const activeExecutionRef = useRef<string | null>(null);
+  const settingsRef = useRef({
+    failureProbability,
+    approvalProbability,
+    maxRetries,
+    seed,
+    inputText,
+  });
 
-  const filteredExecutions = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
+  useEffect(() => {
+    settingsRef.current = { failureProbability, approvalProbability, maxRetries, seed, inputText };
+  }, [approvalProbability, failureProbability, inputText, maxRetries, seed]);
 
-    return executions
-      .filter((execution) => status === 'all' || execution.execution.status === status)
-      .filter(
-        (execution) =>
-          normalizedQuery.length === 0 || execution.searchText.includes(normalizedQuery),
-      )
-      .sort((left, right) => {
-        const leftTime = Date.parse(left.execution.startedAt);
-        const rightTime = Date.parse(right.execution.startedAt);
-        const timeOrder =
-          leftTime - rightTime || left.execution.id.localeCompare(right.execution.id);
+  const refresh = useCallback(async (): Promise<SimulationRecord[]> => {
+    const next = await indexedDbExecutionRepository.list();
 
-        return newestFirst ? -timeOrder : timeOrder;
+    setRecords(next);
+
+    return next;
+  }, []);
+
+  const startSimulation = useCallback((count: number) => {
+    const worker = workerRef.current;
+
+    if (!worker) return;
+
+    setBusy(true);
+    setError(null);
+    setProgress({ completed: 0, total: count });
+    worker.send({
+      type: 'simulation.start',
+      requestId: crypto.randomUUID(),
+      input: settingsRef.current.inputText,
+      config: {
+        ...DEFAULT_SIMULATION_CONFIG,
+        seed: settingsRef.current.seed,
+        executionCount: count,
+        behaviour: {
+          ...DEFAULT_SIMULATION_CONFIG.behaviour,
+          toolFailureProbability: settingsRef.current.failureProbability / 100,
+          approvalProbability: settingsRef.current.approvalProbability / 100,
+          retryPolicy: {
+            ...DEFAULT_SIMULATION_CONFIG.behaviour.retryPolicy,
+            maxRetries: settingsRef.current.maxRetries,
+          },
+        },
+      },
+    });
+  }, []);
+
+  useEffect(() => {
+    const worker = new SimulationWorkerClient();
+
+    workerRef.current = worker;
+    const channel = new BroadcastChannel('agenttrace-workspace');
+
+    channel.addEventListener('message', () => {
+      refresh().catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : 'Unable to refresh local workspace.');
       });
-  }, [newestFirst, query, status]);
+    });
+    const unsubscribe = worker.subscribe((message: RuntimeMessage) => {
+      if (message.type === 'execution.updated') {
+        setRecords((current) => [
+          message.record,
+          ...current.filter((item) => item.execution.id !== message.record.execution.id),
+        ]);
 
-  const completedCount = executions.filter(
-    (execution) => execution.execution.status === 'completed',
-  ).length;
-  const failedCount = executions.filter(
-    (execution) => execution.execution.status === 'failed',
-  ).length;
-  const knownDurations = executions
-    .map((execution) => execution.duration)
-    .filter((duration): duration is number => duration !== undefined)
-    .sort((left, right) => left - right);
-  const middle = Math.floor(knownDurations.length / 2);
-  const medianDuration =
-    knownDurations.length === 0
-      ? undefined
-      : knownDurations.length % 2 === 0
-        ? (knownDurations[middle - 1] + knownDurations[middle]) / 2
-        : knownDurations[middle];
+        if (message.record.execution.status === 'running') {
+          activeExecutionRef.current = message.record.execution.id;
+          setActiveExecutionId(message.record.execution.id);
+        } else if (activeExecutionRef.current === message.record.execution.id) {
+          activeExecutionRef.current = null;
+          setActiveExecutionId(null);
+        }
+      } else if (message.type === 'simulation.progress') {
+        setProgress({ completed: message.completed, total: message.total });
+      } else if (message.type === 'command.accepted') {
+        setBusy(false);
+        refresh().catch((cause: unknown) => {
+          setError(cause instanceof Error ? cause.message : 'Unable to refresh local workspace.');
+        });
+      } else if (message.type === 'command.error' || message.type === 'runtime.error') {
+        setBusy(false);
+        setError(message.message);
+      }
+    });
+
+    const initializeWorkspace = async (): Promise<void> => {
+      try {
+        const initial = await indexedDbExecutionRepository.list();
+
+        if (initial.length === 0 && !bootstrapStarted.current) {
+          bootstrapStarted.current = true;
+          startSimulation(3);
+        }
+
+        setRecords(initial);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Unable to load local workspace.');
+      }
+    };
+
+    initializeWorkspace().catch((cause: unknown) => {
+      setError(cause instanceof Error ? cause.message : 'Unable to initialize local workspace.');
+    });
+
+    return () => {
+      unsubscribe();
+      channel.close();
+      worker.dispose();
+      workerRef.current = null;
+    };
+  }, [refresh, startSimulation]);
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+
+    return records
+      .filter(({ execution }) => status === 'all' || execution.status === status)
+      .filter((record) => {
+        if (!needle) return true;
+
+        const searchable = [
+          record.execution.id,
+          record.execution.agentVersionId,
+          ...record.events.map((event) => event.type),
+          ...record.events.map((event) => JSON.stringify(event.payload)),
+        ]
+          .join(' ')
+          .toLowerCase();
+
+        return searchable.includes(needle);
+      })
+      .sort((left, right) => {
+        const delta = Date.parse(left.execution.startedAt) - Date.parse(right.execution.startedAt);
+
+        return newestFirst ? -delta : delta;
+      });
+  }, [newestFirst, query, records, status]);
+
+  const cancelSimulation = () => {
+    const executionId = activeExecutionRef.current;
+
+    if (!executionId || !workerRef.current) return;
+
+    workerRef.current.send({
+      type: 'simulation.cancel',
+      requestId: crypto.randomUUID(),
+      executionId,
+    });
+  };
+
+  const statistics = analysePopulation(records);
+  const [completionLower, completionUpper] = wilsonInterval(
+    statistics.completed,
+    statistics.sampleSize,
+  );
 
   return (
     <div className="min-h-screen bg-background">
@@ -177,259 +286,337 @@ export function ExecutionExplorer() {
                 <GitCompareArrows className="size-4" /> Comparisons
               </Link>
             </Button>
+            <Button
+              asChild
+              variant="ghost"
+              className="w-full justify-start gap-3 text-muted-foreground"
+            >
+              <Link href="/scenarios">
+                <Workflow className="size-4" /> Scenarios
+              </Link>
+            </Button>
           </nav>
         </div>
         <Separator />
-        <div className="px-3 py-5">
-          <p className="px-2 pb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Manage
-          </p>
-          <div className="flex items-center gap-3 px-2 py-2 text-sm text-muted-foreground">
-            <Bot className="size-4" /> Agents
-            <Badge variant="outline" className="ml-auto text-[10px]">
-              Soon
-            </Badge>
-          </div>
+        <div className="px-3 py-5 text-sm text-muted-foreground">
+          <Bot className="mr-2 inline size-4" /> Local agent runtime
         </div>
         <div className="mt-auto p-4">
           <div className="rounded-lg border bg-background p-3">
             <div className="flex items-center gap-2 text-xs font-medium">
-              <span className="size-2 rounded-full bg-emerald-500" /> Demo environment
+              <span className="size-2 rounded-full bg-emerald-500" /> Browser worker online
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">Deterministic simulated data</p>
+            <p className="mt-1 text-xs text-muted-foreground">Persisted in this browser</p>
           </div>
-          <p className="mt-3 px-1 text-[11px] text-muted-foreground">AgentTrace 0.1.0</p>
+          <p className="mt-3 px-1 text-[11px] text-muted-foreground">AgentTrace 0.2.0</p>
         </div>
       </aside>
 
       <main className="lg:pl-60">
         <header className="sticky top-0 z-10 flex h-16 items-center justify-between border-b bg-background/95 px-4 backdrop-blur sm:px-6">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <span className="font-medium text-foreground">Workspace</span>
-            <span>/</span>
-            <span>Executions</span>
+          <div className="text-sm text-muted-foreground">
+            Workspace <span className="px-1">/</span> Executions
           </div>
           <div className="flex items-center gap-2">
-            <Badge variant="outline" className="hidden gap-1.5 sm:inline-flex">
-              <span className="size-1.5 rounded-full bg-emerald-500" /> Simulator online
-            </Badge>
-            <Badge variant="outline" className="gap-2">
-              <Command className="size-3.5" /> Demo workspace
-            </Badge>
+            <Badge variant="outline">Local simulation</Badge>
+            <Badge variant="secondary">IndexedDB</Badge>
           </div>
         </header>
-
-        <div className="mx-auto max-w-[1440px] space-y-6 p-4 sm:p-6 lg:p-8">
-          <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div className="mx-auto max-w-[1500px] space-y-6 p-4 sm:p-6">
+          <section className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-                <span>OBSERVABILITY</span>
-                <span>/</span>
-                <span>EXECUTION LOG</span>
-              </div>
-              <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Executions</h1>
+              <p className="text-[11px] uppercase tracking-widest text-muted-foreground">
+                Observability / Execution log
+              </p>
+              <h1 className="mt-1 text-2xl font-semibold tracking-tight">Executions</h1>
               <p className="mt-1 text-sm text-muted-foreground">
-                Inspect agent runs, trace tool activity, and investigate failures.
+                Inspect generated agent runs, tool activity and failures.
               </p>
             </div>
-            <Button asChild className="gap-2">
-              <Link href="/scenarios">
-                <Workflow className="size-4" /> Run demo scenario
-              </Link>
-            </Button>
+            <div className="flex gap-2">
+              {busy && activeExecutionId ? (
+                <Button variant="outline" onClick={cancelSimulation}>
+                  Cancel current
+                </Button>
+              ) : null}
+              <Button
+                onClick={() => startSimulation(executionCount)}
+                disabled={busy || !inputText.trim()}
+              >
+                <Play className="mr-2 size-4" /> Run {executionCount} simulations
+              </Button>
+            </div>
           </section>
 
+          <Card className="py-4">
+            <CardContent className="space-y-4">
+              <label htmlFor="agent-task" className="block space-y-2 text-xs">
+                <span className="font-medium">Agent task</span>
+                <Input
+                  id="agent-task"
+                  value={inputText}
+                  onChange={(event) => setInputText(event.target.value)}
+                  maxLength={12000}
+                  placeholder="Describe the task for the simulated agent"
+                />
+              </label>
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <label className="space-y-2 text-xs">
+                  <span className="flex justify-between">
+                    <span className="font-medium">Executions</span>
+                    <span className="font-mono">{executionCount}</span>
+                  </span>
+                  <input
+                    aria-label="Execution count"
+                    className="w-full accent-primary"
+                    type="range"
+                    min="1"
+                    max="100"
+                    step="1"
+                    value={executionCount}
+                    onChange={(event) => setExecutionCount(Number(event.target.value))}
+                  />
+                </label>
+                <label className="space-y-2 text-xs">
+                  <span className="flex justify-between">
+                    <span className="font-medium">Tool failure probability</span>
+                    <span className="font-mono">{failureProbability}%</span>
+                  </span>
+                  <input
+                    aria-label="Tool failure probability"
+                    className="w-full accent-primary"
+                    type="range"
+                    min="0"
+                    max="50"
+                    step="1"
+                    value={failureProbability}
+                    onChange={(event) => setFailureProbability(Number(event.target.value))}
+                  />
+                </label>
+                <label className="space-y-2 text-xs">
+                  <span className="flex justify-between">
+                    <span className="font-medium">Approval probability</span>
+                    <span className="font-mono">{approvalProbability}%</span>
+                  </span>
+                  <input
+                    aria-label="Approval probability"
+                    className="w-full accent-primary"
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value={approvalProbability}
+                    onChange={(event) => setApprovalProbability(Number(event.target.value))}
+                  />
+                </label>
+                <label className="space-y-2 text-xs">
+                  <span className="flex justify-between">
+                    <span className="font-medium">Maximum retries</span>
+                    <span className="font-mono">{maxRetries}</span>
+                  </span>
+                  <input
+                    aria-label="Maximum retries"
+                    className="w-full accent-primary"
+                    type="range"
+                    min="0"
+                    max="5"
+                    step="1"
+                    value={maxRetries}
+                    onChange={(event) => setMaxRetries(Number(event.target.value))}
+                  />
+                </label>
+                <label className="space-y-2 text-xs">
+                  <span className="font-medium">Reproducibility seed</span>
+                  <input
+                    aria-label="Reproducibility seed"
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-sm"
+                    type="number"
+                    min="0"
+                    max="4294967295"
+                    step="1"
+                    value={seed}
+                    onChange={(event) =>
+                      setSeed(Math.min(4294967295, Math.max(0, Number(event.target.value) || 0)))
+                    }
+                  />
+                </label>
+              </div>
+            </CardContent>
+          </Card>
+
           <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <MetricCard
-              title="Demo executions"
-              value={String(executions.length)}
-              detail="Reproducible fixtures"
-              icon={<Activity className="size-4 text-muted-foreground" />}
-            />
-            <MetricCard
-              title="Completed"
-              value={`${completedCount}/${executions.length}`}
-              detail="Terminal successful runs"
-              icon={<CheckCircle2 className="size-4 text-muted-foreground" />}
-            />
-            <MetricCard
-              title="Failed runs"
-              value={String(failedCount)}
-              detail="Across available fixtures"
-              icon={<CircleAlert className="size-4 text-muted-foreground" />}
-            />
-            <MetricCard
-              title="Median duration"
-              value={formatDuration(medianDuration)}
-              detail="Completed runs only"
-              icon={<Clock3 className="size-4 text-muted-foreground" />}
-            />
+            {[
+              ['Executions', String(statistics.sampleSize), 'Persisted local runs'],
+              [
+                'Completed',
+                `${statistics.completed}/${statistics.sampleSize}`,
+                'Successful terminal runs',
+              ],
+              ['Failed', String(statistics.failed), 'Runs ending in failure'],
+              [
+                'Median duration',
+                statistics.medianDurationMs
+                  ? `${(statistics.medianDurationMs / 1000).toFixed(2)}s`
+                  : '—',
+                'Terminal runs only',
+              ],
+            ].map(([label, value, detail]) => (
+              <Card key={label} className="py-4">
+                <CardContent>
+                  <p className="text-xs text-muted-foreground">{label}</p>
+                  <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
+                </CardContent>
+              </Card>
+            ))}
           </section>
 
           <section className="space-y-3">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold">Execution explorer</h2>
+                <h2 className="text-sm font-semibold">Execution explorer</h2>
                 <p className="text-xs text-muted-foreground">
-                  Search and filter the deterministic demo dataset.
+                  Search and filter persisted execution records.
                 </p>
               </div>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <div className="relative min-w-0 sm:w-64">
-                  <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
+              <div className="flex gap-2">
+                <div className="relative w-64 max-w-full">
+                  <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
                   <Input
-                    aria-label="Search executions"
-                    placeholder="Search ID, agent, tool, event..."
                     className="pl-9"
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Search ID, tool, event..."
                   />
                 </div>
                 <Button
                   variant="outline"
                   size="icon"
-                  aria-label={newestFirst ? 'Sort oldest first' : 'Sort newest first'}
-                  onClick={() => setNewestFirst((current) => !current)}
+                  onClick={() => setNewestFirst((value) => !value)}
+                  aria-label="Toggle sort order"
                 >
                   <ArrowDownUp className="size-4" />
                 </Button>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => {
+                    refresh().catch((cause: unknown) =>
+                      setError(
+                        cause instanceof Error
+                          ? cause.message
+                          : 'Unable to refresh local workspace.',
+                      ),
+                    );
+                  }}
+                  aria-label="Refresh executions"
+                >
+                  <RefreshCw className="size-4" />
+                </Button>
               </div>
             </div>
-
-            <div className="flex flex-wrap gap-2" aria-label="Filter executions by status">
-              {(
-                [
-                  ['all', 'All'],
-                  ['completed', 'Completed'],
-                  ['waiting_approval', 'Waiting approval'],
-                ] as const
-              ).map(([value, label]) => (
-                <Button
-                  key={value}
-                  size="sm"
-                  variant={status === value ? 'secondary' : 'outline'}
-                  aria-pressed={status === value}
-                  onClick={() => setStatus(value)}
-                >
-                  {label}
-                </Button>
-              ))}
+            <div className="flex flex-wrap gap-2">
+              {(['all', 'completed', 'waiting_approval', 'failed', 'running'] as const).map(
+                (value) => (
+                  <Button
+                    key={value}
+                    size="sm"
+                    variant={status === value ? 'secondary' : 'outline'}
+                    onClick={() => setStatus(value)}
+                    aria-pressed={status === value}
+                  >
+                    {value === 'all' ? 'All' : value.replaceAll('_', ' ')}
+                  </Button>
+                ),
+              )}
             </div>
-
+            {busy ? (
+              <p role="status" className="text-xs text-muted-foreground">
+                Generating executions… {progress ? `${progress.completed}/${progress.total}` : ''}
+              </p>
+            ) : null}
+            {error ? (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            ) : null}
             <Card className="gap-0 overflow-hidden py-0">
               <div className="overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="min-w-40">Execution</TableHead>
-                      <TableHead className="min-w-48">Scenario / agent version</TableHead>
+                      <TableHead>Execution</TableHead>
+                      <TableHead>Agent version</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Duration</TableHead>
-                      <TableHead className="hidden md:table-cell">Activity</TableHead>
-                      <TableHead className="hidden lg:table-cell">Started</TableHead>
-                      <TableHead className="text-right">Outcome</TableHead>
+                      <TableHead>Activity</TableHead>
+                      <TableHead>Started</TableHead>
+                      <TableHead>Outcome</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredExecutions.map((execution) => (
-                      <TableRow key={execution.execution.id}>
+                    {filtered.map((record) => (
+                      <TableRow key={record.execution.id}>
                         <TableCell>
                           <Link
-                            href={`/executions/${execution.execution.id}`}
-                            className="font-mono text-xs text-foreground hover:underline"
+                            className="font-mono text-xs text-primary hover:underline"
+                            href={`/executions/${encodeURIComponent(record.execution.id)}`}
                           >
-                            {execution.execution.id}
+                            {record.execution.id}
                           </Link>
                         </TableCell>
-                        <TableCell>
-                          <div className="font-medium">{execution.title}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {execution.execution.agentVersionId}
-                          </div>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {record.execution.agentVersionId}
                         </TableCell>
                         <TableCell>
-                          <Badge
-                            variant="outline"
-                            className={
-                              execution.execution.status === 'completed'
-                                ? 'border-emerald-900/70 bg-emerald-950/40 text-emerald-400'
-                                : execution.execution.status === 'failed'
-                                  ? 'border-red-900/70 bg-red-950/40 text-red-400'
-                                  : 'border-amber-900/70 bg-amber-950/40 text-amber-400'
-                            }
-                          >
-                            {statusLabel(execution.execution.status)}
+                          <Badge variant={statusVariant(record.execution.status)}>
+                            {record.execution.status.replaceAll('_', ' ')}
                           </Badge>
                         </TableCell>
-                        <TableCell className="font-mono text-xs tabular-nums">
-                          {formatDuration(execution.duration)}
+                        <TableCell className="font-mono text-xs">{durationLabel(record)}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {record.events.filter((event) => event.type === 'tool_call').length} tools
+                          · {record.events.length} events
                         </TableCell>
-                        <TableCell className="hidden text-xs text-muted-foreground md:table-cell">
-                          {execution.tools} tools · {execution.events.length} events
+                        <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                          {new Date(record.execution.startedAt).toLocaleString()}
                         </TableCell>
-                        <TableCell className="hidden text-xs text-muted-foreground lg:table-cell">
-                          {new Date(execution.execution.startedAt).toLocaleString()}
-                        </TableCell>
-                        <TableCell className="text-right text-xs text-muted-foreground">
-                          {outcomeLabel(execution.events)}
+                        <TableCell className="text-xs text-muted-foreground">
+                          {outcomeLabel(record)}
                         </TableCell>
                       </TableRow>
                     ))}
-                    {filteredExecutions.length === 0 ? (
+                    {filtered.length === 0 ? (
                       <TableRow>
                         <TableCell
                           colSpan={7}
                           className="h-28 text-center text-sm text-muted-foreground"
                         >
-                          No executions match this search. Try a different query or status filter.
+                          No matching executions. Run a simulation to create one.
                         </TableCell>
                       </TableRow>
                     ) : null}
                   </TableBody>
                 </Table>
               </div>
-              <div className="flex flex-col gap-2 border-t px-4 py-3 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center justify-between border-t px-4 py-3 text-xs text-muted-foreground">
                 <span>
-                  Showing {filteredExecutions.length} of {executions.length} simulated executions
+                  Showing {filtered.length} of {records.length} persisted executions
                 </span>
-                <Button variant="ghost" size="sm" asChild className="w-fit gap-1">
-                  <Link href="/scenarios">
-                    Browse scenarios <ArrowUpRight className="size-3.5" />
-                  </Link>
-                </Button>
+                <span>Local data · This browser only</span>
               </div>
             </Card>
           </section>
-          <p className="text-center text-[11px] text-muted-foreground">
-            Sample data is simulated. No external model provider is connected.
-          </p>
+          <section className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-xs text-muted-foreground">
+            <span>Simulation engine v1.0.0 · Seeded stochastic behaviour</span>
+            <span>
+              Completion {(statistics.completionRate * 100).toFixed(1)}% · 95% Wilson CI{' '}
+              {(completionLower * 100).toFixed(0)}–{(completionUpper * 100).toFixed(0)}% · Mean{' '}
+              {statistics.meanDurationMs.toFixed(0)}ms · P95 {statistics.p95DurationMs.toFixed(0)}ms
+            </span>
+          </section>
         </div>
       </main>
     </div>
-  );
-}
-
-function MetricCard({
-  title,
-  value,
-  detail,
-  icon,
-}: {
-  readonly title: string;
-  readonly value: string;
-  readonly detail: string;
-  readonly icon: ReactNode;
-}) {
-  return (
-    <Card className="gap-2 py-4">
-      <CardHeader className="flex flex-row items-center justify-between pb-0">
-        <CardTitle className="text-xs font-medium text-muted-foreground">{title}</CardTitle>
-        {icon}
-      </CardHeader>
-      <CardContent>
-        <div className="text-2xl font-semibold tabular-nums">{value}</div>
-        <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
-      </CardContent>
-    </Card>
   );
 }

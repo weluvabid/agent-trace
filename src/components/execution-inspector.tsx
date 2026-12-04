@@ -1,19 +1,20 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronRight, CircleDot, Clock3, Wrench } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import type { DemoScenario } from '@/demo/scenarios';
+import type { ExecutionViewModel, RuntimeMessage, SimulationRecord } from '@/runtime/contracts';
 import type { Execution, ReconstructedTrace, TraceEvent } from '@/domain/model';
-import { resolveApproval, resumeApprovedExecution } from '@/domain/approval';
+import { SimulationWorkerClient } from '@/runtime/worker-client';
+import { indexedDbExecutionRepository } from '@/persistence/repository';
 import { reconstructTrace } from '@/trace-engine/reconstruct';
 
 interface ExecutionInspectorProps {
-  readonly scenario: DemoScenario;
+  readonly scenario: ExecutionViewModel;
   readonly trace: ReconstructedTrace;
 }
 
@@ -106,9 +107,63 @@ function eventDepth(event: TraceEvent, eventsById: ReadonlyMap<string, TraceEven
 
 export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps) {
   const [events, setEvents] = useState<readonly TraceEvent[]>(trace.events);
+  const workerRef = useRef<SimulationWorkerClient | null>(null);
   const [execution, setExecution] = useState<Execution>(scenario.execution);
+  const [pendingAction, setPendingAction] = useState(false);
   const [selectedEventId, setSelectedEventId] = useState(trace.events[0]?.id ?? '');
   const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const worker = new SimulationWorkerClient();
+
+    workerRef.current = worker;
+    const applyRecord = (record: SimulationRecord) => {
+      setExecution(record.execution);
+      setEvents(record.events);
+      setSelectedEventId((current) =>
+        record.events.some((event) => event.id === current)
+          ? current
+          : (record.events.at(-1)?.id ?? ''),
+      );
+      setPendingAction(false);
+      setActionError(null);
+    };
+    const channel = new BroadcastChannel('agenttrace-workspace');
+    const onWorkspaceUpdate = (event: MessageEvent<{ executionId?: string }>) => {
+      if (event.data.executionId !== scenario.execution.id) return;
+
+      void indexedDbExecutionRepository
+        .get(scenario.execution.id)
+        .then((record) => {
+          if (record) applyRecord(record);
+        })
+        .catch((error: unknown) => {
+          setActionError(error instanceof Error ? error.message : 'Unable to refresh execution.');
+        });
+    };
+
+    channel.addEventListener('message', onWorkspaceUpdate);
+    const unsubscribe = worker.subscribe((message: RuntimeMessage) => {
+      if (
+        message.type === 'execution.updated' &&
+        message.record.execution.id === scenario.execution.id
+      ) {
+        applyRecord(message.record);
+      } else if (message.type === 'command.error') {
+        setPendingAction(false);
+        setActionError(message.message);
+      }
+    });
+
+    return () => {
+      unsubscribe();
+      channel.removeEventListener('message', onWorkspaceUpdate);
+      channel.close();
+      worker.dispose();
+      workerRef.current = null;
+    };
+  }, [scenario.execution.id]);
+
   const currentTrace = useMemo(() => reconstructTrace({ events }), [events]);
   const eventsById = useMemo(
     () => new Map(currentTrace.events.map((event) => [event.id, event])),
@@ -138,26 +193,29 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
 
   function handleApproval(approved: boolean): void {
     try {
-      const result = resolveApproval(execution, events, approved, new Date().toISOString());
-
-      setEvents(result.events);
-      setExecution(result.execution);
-      setSelectedEventId(result.events.at(-1)?.id ?? selectedEventId);
-      setActionError(null);
+      setPendingAction(true);
+      workerRef.current?.send({
+        type: 'approval.resolve',
+        requestId: crypto.randomUUID(),
+        executionId: execution.id,
+        approved,
+      });
     } catch (error) {
+      setPendingAction(false);
       setActionError(error instanceof Error ? error.message : 'Unable to resolve approval.');
     }
   }
 
   function handleResume(): void {
     try {
-      const result = resumeApprovedExecution(execution, events, new Date().toISOString());
-
-      setEvents(result.events);
-      setExecution(result.execution);
-      setSelectedEventId(result.events.at(-1)?.id ?? selectedEventId);
-      setActionError(null);
+      setPendingAction(true);
+      workerRef.current?.send({
+        type: 'simulation.resume',
+        requestId: crypto.randomUUID(),
+        executionId: execution.id,
+      });
     } catch (error) {
+      setPendingAction(false);
       setActionError(error instanceof Error ? error.message : 'Unable to resume execution.');
     }
   }
@@ -197,23 +255,28 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground">
-              Simulated approval lifecycle. Actions append trace events; original fixture data
-              remains unchanged.
+              Simulated approval lifecycle. Decisions are persisted to the same local execution
+              record.
             </p>
           </CardHeader>
           <CardContent className="flex flex-wrap items-center gap-2 p-4">
             {canResolveApproval ? (
               <>
-                <Button onClick={() => handleApproval(true)} size="sm">
+                <Button onClick={() => handleApproval(true)} size="sm" disabled={pendingAction}>
                   Approve request
                 </Button>
-                <Button onClick={() => handleApproval(false)} size="sm" variant="outline">
+                <Button
+                  onClick={() => handleApproval(false)}
+                  size="sm"
+                  variant="outline"
+                  disabled={pendingAction}
+                >
                   Reject request
                 </Button>
               </>
             ) : null}
             {canResume ? (
-              <Button onClick={handleResume} size="sm">
+              <Button onClick={handleResume} size="sm" disabled={pendingAction}>
                 Resume execution
               </Button>
             ) : null}

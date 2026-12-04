@@ -1,3 +1,4 @@
+import { RUNTIME_INTENTS } from '@/config/intents';
 import { z } from 'zod';
 
 const retryPolicySchema = z
@@ -32,7 +33,7 @@ const requestIdSchema = z.string().uuid();
 export const runtimeCommandSchema = z.discriminatedUnion('type', [
   z
     .object({
-      type: z.literal('simulation.start'),
+      type: z.literal(RUNTIME_INTENTS.simulationStart),
       requestId: requestIdSchema,
       config: simulationConfigSchema,
       input: z.string().min(1).max(12_000),
@@ -40,14 +41,14 @@ export const runtimeCommandSchema = z.discriminatedUnion('type', [
     .strict(),
   z
     .object({
-      type: z.literal('simulation.cancel'),
+      type: z.literal(RUNTIME_INTENTS.simulationCancel),
       requestId: requestIdSchema,
       executionId: z.string().min(1).max(256),
     })
     .strict(),
   z
     .object({
-      type: z.literal('approval.resolve'),
+      type: z.literal(RUNTIME_INTENTS.approvalResolve),
       requestId: requestIdSchema,
       executionId: z.string().min(1).max(256),
       approved: z.boolean(),
@@ -55,7 +56,7 @@ export const runtimeCommandSchema = z.discriminatedUnion('type', [
     .strict(),
   z
     .object({
-      type: z.literal('simulation.resume'),
+      type: z.literal(RUNTIME_INTENTS.simulationResume),
       requestId: requestIdSchema,
       executionId: z.string().min(1).max(256),
     })

@@ -9,8 +9,7 @@ import { tryWithExecutionLock } from './ownership';
 import { validateAppendOnlyEvents } from './invariants';
 import type { SimulationRecord } from '../runtime/contracts';
 
-const DATABASE_NAME = 'agenttrace-workspace';
-const DATABASE_VERSION = 3;
+import { WORKSPACE_DATABASE_NAME, WORKSPACE_DATABASE_VERSION } from './database-config';
 const EXECUTIONS = 'executions';
 const TRACE_EVENTS = 'traceEvents';
 const AGENTS = 'agents';
@@ -27,7 +26,7 @@ function openDatabase(): Promise<IDBDatabase> {
   }
 
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
+    const request = indexedDB.open(WORKSPACE_DATABASE_NAME, WORKSPACE_DATABASE_VERSION);
 
     request.onupgradeneeded = () => {
       const database = request.result;

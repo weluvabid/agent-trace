@@ -1,3 +1,4 @@
+import type { RUNTIME_INTENTS } from '@/config/intents';
 import type { Execution, TraceEvent } from '../domain/model';
 
 export interface RetryPolicy {
@@ -47,31 +48,47 @@ export interface SimulationRecord {
 
 export type RuntimeCommand =
   | {
-      readonly type: 'simulation.start';
+      readonly type: typeof RUNTIME_INTENTS.simulationStart;
       readonly requestId: string;
       readonly config: SimulationConfig;
       readonly input: string;
     }
-  | { readonly type: 'simulation.cancel'; readonly requestId: string; readonly executionId: string }
   | {
-      readonly type: 'approval.resolve';
+      readonly type: typeof RUNTIME_INTENTS.simulationCancel;
+      readonly requestId: string;
+      readonly executionId: string;
+    }
+  | {
+      readonly type: typeof RUNTIME_INTENTS.approvalResolve;
       readonly requestId: string;
       readonly executionId: string;
       readonly approved: boolean;
     }
   | {
-      readonly type: 'simulation.resume';
+      readonly type: typeof RUNTIME_INTENTS.simulationResume;
       readonly requestId: string;
       readonly executionId: string;
     };
 
 export type RuntimeMessage =
-  | { readonly type: 'runtime.ready' }
-  | { readonly type: 'command.accepted'; readonly requestId: string; readonly executionId?: string }
-  | { readonly type: 'execution.updated'; readonly record: SimulationRecord }
-  | { readonly type: 'simulation.progress'; readonly completed: number; readonly total: number }
-  | { readonly type: 'command.error'; readonly requestId: string; readonly message: string }
-  | { readonly type: 'runtime.error'; readonly message: string };
+  | { readonly type: typeof RUNTIME_INTENTS.runtimeReady }
+  | {
+      readonly type: typeof RUNTIME_INTENTS.commandAccepted;
+      readonly requestId: string;
+      readonly executionId?: string;
+    }
+  | { readonly type: typeof RUNTIME_INTENTS.executionUpdated; readonly record: SimulationRecord }
+  | {
+      readonly type: typeof RUNTIME_INTENTS.simulationProgress;
+      readonly completed: number;
+      readonly total: number;
+    }
+  | {
+      readonly type: typeof RUNTIME_INTENTS.commandError;
+      readonly requestId: string;
+      readonly message: string;
+    }
+  | { readonly type: typeof RUNTIME_INTENTS.runtimeError; readonly message: string };
 
 export function validateSimulationConfig(config: SimulationConfig): void {
   const { behaviour } = config;

@@ -1,5 +1,8 @@
 /// <reference lib="webworker" />
 
+import { WORKSPACE_CHANNEL } from '@/config/channels';
+import { RUNTIME_INTENTS } from '@/config/intents';
+
 import { resolveApproval, resumeApprovedExecution } from '../domain/approval';
 import { transitionExecution } from '../domain/state-machine';
 import {
@@ -18,20 +21,23 @@ const scope = self as DedicatedWorkerGlobalScope;
 const active = new Map<string, boolean>();
 const executionOwners = new Map<string, string>();
 const activeRecords = new Map<string, SimulationRecord>();
-const workspaceChannel = new BroadcastChannel('agenttrace-workspace');
+const workspaceChannel = new BroadcastChannel(WORKSPACE_CHANNEL);
 
 function post(message: RuntimeMessage): void {
   scope.postMessage(message);
 }
 
 function publishRecord(record: SimulationRecord): void {
-  post({ type: 'execution.updated', record });
-  workspaceChannel.postMessage({ type: 'execution.updated', executionId: record.execution.id });
+  post({ type: RUNTIME_INTENTS.executionUpdated, record });
+  workspaceChannel.postMessage({
+    type: RUNTIME_INTENTS.executionUpdated,
+    executionId: record.execution.id,
+  });
 }
 
 function createRequestError(requestId: string, error: unknown): void {
   post({
-    type: 'command.error',
+    type: RUNTIME_INTENTS.commandError,
     requestId,
     message: error instanceof Error ? error.message : 'Unknown worker error.',
   });
@@ -106,7 +112,7 @@ async function failInterruptedRecord(requestId: string, cause: unknown): Promise
 }
 
 async function startSimulation(
-  command: Extract<RuntimeCommand, { type: 'simulation.start' }>,
+  command: Extract<RuntimeCommand, { type: typeof RUNTIME_INTENTS.simulationStart }>,
 ): Promise<void> {
   const config = command.config ?? DEFAULT_SIMULATION_CONFIG;
   const batchSize = 4;
@@ -122,7 +128,7 @@ async function startSimulation(
 
     if (!claim.claimed) {
       post({
-        type: 'command.accepted',
+        type: RUNTIME_INTENTS.commandAccepted,
         requestId: command.requestId,
         executionId: claim.existing?.executionIds[0],
       });
@@ -245,7 +251,7 @@ async function startSimulation(
       }
 
       post({
-        type: 'simulation.progress',
+        type: RUNTIME_INTENTS.simulationProgress,
         completed: completedCount,
         total: config.executionCount,
       });
@@ -254,7 +260,7 @@ async function startSimulation(
 
     await finishSimulationRequest(command.requestId, 'completed');
     post({
-      type: 'command.accepted',
+      type: RUNTIME_INTENTS.commandAccepted,
       requestId: command.requestId,
       executionId: executionIds[0],
     });
@@ -290,7 +296,10 @@ async function startSimulation(
 }
 
 async function handleApproval(
-  command: Extract<RuntimeCommand, { type: 'approval.resolve' | 'simulation.resume' }>,
+  command: Extract<
+    RuntimeCommand,
+    { type: typeof RUNTIME_INTENTS.approvalResolve | typeof RUNTIME_INTENTS.simulationResume }
+  >,
 ): Promise<void> {
   try {
     const record = await indexedDbExecutionRepository.get(command.executionId);
@@ -301,7 +310,7 @@ async function handleApproval(
 
     let next: SimulationRecord;
 
-    if (command.type === 'approval.resolve') {
+    if (command.type === RUNTIME_INTENTS.approvalResolve) {
       const result = resolveApproval(
         record.execution,
         record.events,
@@ -323,7 +332,7 @@ async function handleApproval(
     await indexedDbExecutionRepository.update(next);
     publishRecord(next);
     post({
-      type: 'command.accepted',
+      type: RUNTIME_INTENTS.commandAccepted,
       requestId: command.requestId,
       executionId: command.executionId,
     });
@@ -336,14 +345,14 @@ scope.onmessage = (event: MessageEvent<RuntimeCommand>) => {
   const parsed = runtimeCommandSchema.safeParse(event.data);
 
   if (!parsed.success) {
-    post({ type: 'runtime.error', message: 'Malformed worker command.' });
+    post({ type: RUNTIME_INTENTS.runtimeError, message: 'Malformed worker command.' });
 
     return;
   }
 
   const command: RuntimeCommand = parsed.data;
 
-  if (command.type === 'simulation.start') {
+  if (command.type === RUNTIME_INTENTS.simulationStart) {
     startSimulation(command).catch((error: unknown) => {
       createRequestError(command.requestId, error);
     });
@@ -351,7 +360,7 @@ scope.onmessage = (event: MessageEvent<RuntimeCommand>) => {
     return;
   }
 
-  if (command.type === 'simulation.cancel') {
+  if (command.type === RUNTIME_INTENTS.simulationCancel) {
     const owner = executionOwners.get(command.executionId);
 
     if (!owner) {
@@ -365,7 +374,7 @@ scope.onmessage = (event: MessageEvent<RuntimeCommand>) => {
 
     active.set(owner, false);
     post({
-      type: 'command.accepted',
+      type: RUNTIME_INTENTS.commandAccepted,
       requestId: command.requestId,
       executionId: command.executionId,
     });
@@ -378,4 +387,4 @@ scope.onmessage = (event: MessageEvent<RuntimeCommand>) => {
   });
 };
 
-post({ type: 'runtime.ready' });
+post({ type: RUNTIME_INTENTS.runtimeReady });

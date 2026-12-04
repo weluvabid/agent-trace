@@ -24,8 +24,7 @@ export const EVENT_PRESENTATION: Record<
   },
   reasoning_summary: {
     label: 'Execution summary recorded',
-    description:
-      'A structured summary of decisions or progress. AgentTrace does not expose private chain-of-thought.',
+    description: 'A structured summary of execution decisions or progress.',
   },
   approval_requested: {
     label: 'Human approval requested',

@@ -1,9 +1,8 @@
-const DATABASE_NAME = 'agenttrace-workspace';
-const DATABASE_VERSION = 3;
+import { WORKSPACE_DATABASE_NAME, WORKSPACE_DATABASE_VERSION } from './database-config';
 
 async function openWorkspace(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
+    const request = indexedDB.open(WORKSPACE_DATABASE_NAME, WORKSPACE_DATABASE_VERSION);
 
     request.onupgradeneeded = () => {
       const database = request.result;

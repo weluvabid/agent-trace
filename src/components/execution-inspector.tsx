@@ -1,5 +1,8 @@
 'use client';
 
+import { WORKSPACE_CHANNEL } from '@/config/channels';
+import { RUNTIME_INTENTS } from '@/config/intents';
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -111,7 +114,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
       setPendingAction(false);
       setActionError(null);
     };
-    const channel = new BroadcastChannel('agenttrace-workspace');
+    const channel = new BroadcastChannel(WORKSPACE_CHANNEL);
     const onWorkspaceUpdate = (event: MessageEvent<{ executionId?: string }>) => {
       if (event.data.executionId !== scenario.execution.id) return;
 
@@ -128,11 +131,11 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
     channel.addEventListener('message', onWorkspaceUpdate);
     const unsubscribe = worker.subscribe((message: RuntimeMessage) => {
       if (
-        message.type === 'execution.updated' &&
+        message.type === RUNTIME_INTENTS.executionUpdated &&
         message.record.execution.id === scenario.execution.id
       ) {
         applyRecord(message.record);
-      } else if (message.type === 'command.error') {
+      } else if (message.type === RUNTIME_INTENTS.commandError) {
         setPendingAction(false);
         setActionError(message.message);
       }
@@ -173,7 +176,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
     try {
       setPendingAction(true);
       workerRef.current?.send({
-        type: 'approval.resolve',
+        type: RUNTIME_INTENTS.approvalResolve,
         requestId: crypto.randomUUID(),
         executionId: execution.id,
         approved,
@@ -188,7 +191,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
     try {
       setPendingAction(true);
       workerRef.current?.send({
-        type: 'simulation.resume',
+        type: RUNTIME_INTENTS.simulationResume,
         requestId: crypto.randomUUID(),
         executionId: execution.id,
       });

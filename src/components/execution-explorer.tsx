@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Play, Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -30,65 +30,26 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { indexedDbExecutionRepository } from '@/persistence/repository';
-import { recoverStaleExecutions } from '@/persistence/database';
-import { DEFAULT_SIMULATION_CONFIG } from '@/runtime/contracts';
-import type { RuntimeMessage, SimulationRecord } from '@/runtime/contracts';
-import { SimulationWorkerClient } from '@/runtime/worker-client';
 import { analysePopulation, wilsonInterval } from '@/runtime/statistics';
+import { useSimulationRuntime } from '@/hooks/use-simulation-runtime';
 import { ExecutionGrid } from '@/components/execution-grid';
-
-type SimulationPreset = 'healthy' | 'resilience' | 'human-control';
-
-const simulationPresets: {
-  id: SimulationPreset;
-  label: string;
-  description: string;
-  failureProbability: number;
-  approvalProbability: number;
-  maxRetries: number;
-}[] = [
-  {
-    id: 'healthy',
-    label: 'Healthy run',
-    description: 'Low tool failure, no approval gate. See the normal execution path.',
-    failureProbability: 2,
-    approvalProbability: 0,
-    maxRetries: 1,
-  },
-  {
-    id: 'resilience',
-    label: 'Tool resilience',
-    description: 'More tool failures and retries. See recovery and exhausted retry paths.',
-    failureProbability: 30,
-    approvalProbability: 0,
-    maxRetries: 3,
-  },
-  {
-    id: 'human-control',
-    label: 'Human approval',
-    description:
-      'Frequent approval requests. Resolve one in the inspector and watch its status update.',
-    failureProbability: 8,
-    approvalProbability: 65,
-    maxRetries: 2,
-  },
-];
-
-type SimulationDraft = {
-  executionCount: number;
-  inputText: string;
-  seed: number;
-  failureProbability: number;
-  approvalProbability: number;
-  maxRetries: number;
-};
-
-type SelectedPreset = SimulationPreset | 'custom';
+import {
+  simulationPresets,
+  type SelectedPreset,
+  type SimulationDraft,
+} from '@/features/executions/config/simulation-presets';
 
 export function ExecutionExplorer() {
-  const [records, setRecords] = useState<SimulationRecord[]>([]);
-  const [busy, setBusy] = useState(false);
+  const {
+    records,
+    busy,
+    activeExecutionId,
+    runtimeError,
+    workspaceError,
+    hydrated,
+    startSimulation,
+    cancelSimulation,
+  } = useSimulationRuntime();
   const [executionCount, setExecutionCount] = useState(5);
   const [inputText, setInputText] = useState(
     'Research the refund policy and summarise the relevant evidence.',
@@ -107,23 +68,6 @@ export function ExecutionExplorer() {
     approvalProbability: 10,
     maxRetries: 2,
   });
-  const [, setProgress] = useState<{ completed: number; total: number } | null>(null);
-  const [activeExecutionId, setActiveExecutionId] = useState<string | null>(null);
-  const [, setError] = useState<string | null>(null);
-  const workerRef = useRef<SimulationWorkerClient | null>(null);
-  const bootstrapStarted = useRef(false);
-  const activeExecutionRef = useRef<string | null>(null);
-  const settingsRef = useRef({
-    failureProbability,
-    approvalProbability,
-    maxRetries,
-    seed,
-    inputText,
-  });
-
-  useEffect(() => {
-    settingsRef.current = { failureProbability, approvalProbability, maxRetries, seed, inputText };
-  }, [approvalProbability, failureProbability, inputText, maxRetries, seed]);
 
   const applyPreset = (preset: SelectedPreset): void => {
     setSelectedPreset(preset);
@@ -170,132 +114,13 @@ export function ExecutionExplorer() {
     setSettingsOpen(false);
   };
 
-  const refresh = useCallback(async (): Promise<SimulationRecord[]> => {
-    const next = await indexedDbExecutionRepository.list();
-
-    setRecords(next);
-
-    return next;
-  }, []);
-
-  const startSimulation = useCallback((count: number) => {
-    const worker = workerRef.current;
-
-    if (!worker) return;
-
-    setBusy(true);
-    setError(null);
-    setProgress({ completed: 0, total: count });
-    worker.send({
-      type: 'simulation.start',
-      requestId: crypto.randomUUID(),
-      input: settingsRef.current.inputText,
-      config: {
-        ...DEFAULT_SIMULATION_CONFIG,
-        seed: settingsRef.current.seed,
-        executionCount: count,
-        behaviour: {
-          ...DEFAULT_SIMULATION_CONFIG.behaviour,
-          toolFailureProbability: settingsRef.current.failureProbability / 100,
-          approvalProbability: settingsRef.current.approvalProbability / 100,
-          retryPolicy: {
-            ...DEFAULT_SIMULATION_CONFIG.behaviour.retryPolicy,
-            maxRetries: settingsRef.current.maxRetries,
-          },
-        },
-      },
-    });
-  }, []);
-
-  useEffect(() => {
-    const worker = new SimulationWorkerClient();
-
-    workerRef.current = worker;
-    const channel = new BroadcastChannel('agenttrace-workspace');
-
-    channel.addEventListener('message', () => {
-      refresh().catch((cause: unknown) => {
-        setError(cause instanceof Error ? cause.message : 'Unable to refresh local workspace.');
-      });
-    });
-    const unsubscribe = worker.subscribe((message: RuntimeMessage) => {
-      if (message.type === 'execution.updated') {
-        setRecords((current) => [
-          message.record,
-          ...current.filter((item) => item.execution.id !== message.record.execution.id),
-        ]);
-
-        if (message.record.execution.status === 'running') {
-          activeExecutionRef.current = message.record.execution.id;
-          setActiveExecutionId(message.record.execution.id);
-        } else if (activeExecutionRef.current === message.record.execution.id) {
-          activeExecutionRef.current = null;
-          setActiveExecutionId(null);
-        }
-      } else if (message.type === 'simulation.progress') {
-        setProgress({ completed: message.completed, total: message.total });
-      } else if (message.type === 'command.accepted') {
-        setBusy(false);
-        refresh().catch((cause: unknown) => {
-          setError(cause instanceof Error ? cause.message : 'Unable to refresh local workspace.');
-        });
-      } else if (message.type === 'command.error' || message.type === 'runtime.error') {
-        setBusy(false);
-        setError(message.message);
-      }
-    });
-
-    const initializeWorkspace = async (): Promise<void> => {
-      try {
-        const initial = await indexedDbExecutionRepository.list();
-
-        if (initial.length === 0 && !bootstrapStarted.current) {
-          bootstrapStarted.current = true;
-          startSimulation(3);
-        }
-
-        setRecords(initial);
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : 'Unable to load local workspace.');
-      }
-    };
-
-    initializeWorkspace().catch((cause: unknown) => {
-      setError(cause instanceof Error ? cause.message : 'Unable to initialize local workspace.');
-    });
-
-    const recoveryInterval = window.setInterval(() => {
-      recoverStaleExecutions()
-        .then((recovered) => {
-          if (recovered > 0) return refresh();
-
-          return undefined;
-        })
-        .catch((cause: unknown) => {
-          setError(
-            cause instanceof Error ? cause.message : 'Unable to recover interrupted executions.',
-          );
-        });
-    }, 15_000);
-
-    return () => {
-      window.clearInterval(recoveryInterval);
-      unsubscribe();
-      channel.close();
-      worker.dispose();
-      workerRef.current = null;
-    };
-  }, [refresh, startSimulation]);
-
-  const cancelSimulation = () => {
-    const executionId = activeExecutionRef.current;
-
-    if (!executionId || !workerRef.current) return;
-
-    workerRef.current.send({
-      type: 'simulation.cancel',
-      requestId: crypto.randomUUID(),
-      executionId,
+  const runSimulation = (): void => {
+    startSimulation(executionCount, {
+      inputText,
+      seed,
+      failureProbability,
+      approvalProbability,
+      maxRetries,
     });
   };
 
@@ -309,6 +134,15 @@ export function ExecutionExplorer() {
     <div className="min-h-screen bg-background">
       <div className="min-w-0">
         <div className="mx-auto max-w-[1500px] space-y-6 p-4 sm:p-6">
+          {runtimeError || workspaceError ? (
+            <p
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+            >
+              {runtimeError ?? workspaceError}
+            </p>
+          ) : null}
+
           <section className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="text-[11px] uppercase tracking-widest text-muted-foreground">
@@ -330,10 +164,7 @@ export function ExecutionExplorer() {
                   Cancel current
                 </Button>
               ) : null}
-              <Button
-                onClick={() => startSimulation(executionCount)}
-                disabled={busy || !inputText.trim()}
-              >
+              <Button onClick={runSimulation} disabled={busy || !hydrated || !inputText.trim()}>
                 <Play className="mr-2 size-4" /> Run {executionCount} runs
               </Button>
             </div>

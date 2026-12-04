@@ -1,55 +1,28 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useExecutionRecords } from '@/hooks/use-execution-records';
+import { WORKSPACE_LABELS } from '@/config/labels';
 import { ExecutionInspector } from '@/components/execution-inspector';
-import { indexedDbExecutionRepository } from '@/persistence/repository';
-import type { ExecutionViewModel, SimulationRecord } from '@/runtime/contracts';
+import type { ExecutionViewModel } from '@/runtime/contracts';
 import { reconstructTrace } from '@/trace-engine/reconstruct';
 
 export function ExecutionInspectorRuntime({ executionId }: { readonly executionId: string }) {
-  const [record, setRecord] = useState<SimulationRecord | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { records, error, hydrated } = useExecutionRecords();
+  const record = records.find((item) => item.execution.id === executionId) ?? null;
+  const missing = hydrated && !record && !error;
 
-  useEffect(() => {
-    let cancelled = false;
-
-    void indexedDbExecutionRepository
-      .get(executionId)
-      .then((value) => {
-        if (cancelled) return;
-
-        if (!value) {
-          setError(
-            'This execution does not exist in this browser workspace. It may have been created in another browser or its local data may have been cleared.',
-          );
-
-          return;
-        }
-
-        setRecord(value);
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled)
-          setError(cause instanceof Error ? cause.message : 'Unable to load execution.');
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [executionId]);
-
-  if (error) {
+  if (!record && (error || missing)) {
     return (
       <div role="alert" className="mx-auto max-w-3xl p-8 text-sm text-destructive">
-        {error}
+        {error ?? WORKSPACE_LABELS.executionNotFound}
       </div>
     );
   }
 
-  if (!record) {
+  if (!hydrated || !record) {
     return (
       <div role="status" className="mx-auto max-w-3xl p-8 text-sm text-muted-foreground">
-        Loading persisted execution…
+        {WORKSPACE_LABELS.loadingExecution}
       </div>
     );
   }

@@ -87,8 +87,8 @@ import {
   parseToolEvidence,
   TOOL_PRESENTATION,
 } from '@/lib/observability-labels';
-import type { ExecutionViewModel, SimulationRecord } from '@/runtime/contracts';
-import { indexedDbExecutionRepository } from '@/persistence/repository';
+import type { ExecutionViewModel } from '@/runtime/contracts';
+import { useExecutionRecords } from '@/hooks/use-execution-records';
 import { addWorkspaceRecord, listWorkspaceRecords } from '@/persistence/workspace';
 import { evaluateExecution, MAX_EVALUATION_ASSERTIONS } from '@/evaluation/evaluate';
 import { initialEvaluationSuites } from '@/evaluation/suites';
@@ -232,8 +232,8 @@ export function EvaluationWorkbench() {
   const [suiteKey, setSuiteKey] = useState(
     `${initialEvaluationSuites[0].id}:v${initialEvaluationSuites[0].version}`,
   );
-  const [records, setRecords] = useState<SimulationRecord[]>([]);
-  const [executionId, setExecutionId] = useState('');
+  const { records, error: executionLoadError } = useExecutionRecords();
+  const [selectedExecutionId, setSelectedExecutionId] = useState('');
   const [creating, setCreating] = useState(false);
   const [creatingVersion, setCreatingVersion] = useState(false);
   const [evaluationOpen, setEvaluationOpen] = useState(false);
@@ -243,7 +243,7 @@ export function EvaluationWorkbench() {
   const [draftAssertions, setDraftAssertions] = useState<readonly Assertion[]>([]);
   const [results, setResults] = useState<readonly EvaluationResult[]>([]);
   const [activeResultId, setActiveResultId] = useState<string>();
-  const [persistenceError, setPersistenceError] = useState<string | null>(null);
+  const [localPersistenceError, setLocalPersistenceError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
   const [historyStatuses, setHistoryStatuses] = useState<string[]>([]);
@@ -259,41 +259,12 @@ export function EvaluationWorkbench() {
 
   useEffect(() => {
     let cancelled = false;
-    const channel = new BroadcastChannel('agenttrace-workspace');
 
-    const refreshExecutions = async (): Promise<void> => {
-      const storedRecords = await indexedDbExecutionRepository.list();
-
-      if (cancelled) return;
-
-      setRecords(storedRecords);
-      setExecutionId((current) =>
-        current && storedRecords.some((record) => record.execution.id === current)
-          ? current
-          : ((
-              storedRecords.find((record) => terminalStatuses.has(record.execution.status)) ??
-              storedRecords[0]
-            )?.execution.id ?? ''),
-      );
-    };
-
-    const handleWorkspaceUpdate = (): void => {
-      refreshExecutions().catch((cause: unknown) => {
-        if (!cancelled) {
-          setPersistenceError(
-            cause instanceof Error ? cause.message : 'Unable to refresh local executions.',
-          );
-        }
-      });
-    };
-
-    channel.addEventListener('message', handleWorkspaceUpdate);
     Promise.all([
-      refreshExecutions(),
       listWorkspaceRecords<{ id: string; suite: EvaluationSuite }>('evaluationSuites'),
       listWorkspaceRecords<EvaluationResult>('evaluationResults'),
     ])
-      .then(([, storedSuites, storedResults]) => {
+      .then(([storedSuites, storedResults]) => {
         if (cancelled) return;
 
         if (storedSuites.length) {
@@ -316,7 +287,7 @@ export function EvaluationWorkbench() {
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
-          setPersistenceError(
+          setLocalPersistenceError(
             cause instanceof Error ? cause.message : 'Unable to load the local workspace.',
           );
         }
@@ -324,11 +295,14 @@ export function EvaluationWorkbench() {
 
     return () => {
       cancelled = true;
-      channel.removeEventListener('message', handleWorkspaceUpdate);
-      channel.close();
     };
   }, []);
 
+  const executionId = records.some((record) => record.execution.id === selectedExecutionId)
+    ? selectedExecutionId
+    : ((records.find((record) => terminalStatuses.has(record.execution.status)) ?? records[0])
+        ?.execution.id ?? '');
+  const persistenceError = executionLoadError ?? localPersistenceError;
   const suite = suites.find((item) => `${item.id}:v${item.version}` === suiteKey) ?? suites[0];
   const storedRecord = records.find((item) => item.execution.id === executionId);
   const scenario: ExecutionViewModel = storedRecord
@@ -466,7 +440,7 @@ export function EvaluationWorkbench() {
               const result = row.original.result;
 
               setSuiteKey(`${result.suiteId}:v${result.suiteVersion}`);
-              setExecutionId(result.executionId);
+              setSelectedExecutionId(result.executionId);
               setActiveResultId(result.id);
               setEvaluationMode('inspect');
               setAssertionsOpen(false);
@@ -527,7 +501,7 @@ export function EvaluationWorkbench() {
       assertions: draftAssertions.map((item) => ({ ...item })),
     };
 
-    setPersistenceError(null);
+    setLocalPersistenceError(null);
 
     try {
       await addWorkspaceRecord('evaluationSuites', {
@@ -535,7 +509,7 @@ export function EvaluationWorkbench() {
         suite: nextSuite,
       });
     } catch (cause) {
-      setPersistenceError(
+      setLocalPersistenceError(
         cause instanceof Error ? cause.message : 'Unable to save evaluation suite.',
       );
 
@@ -574,12 +548,12 @@ export function EvaluationWorkbench() {
       },
     );
 
-    setPersistenceError(null);
+    setLocalPersistenceError(null);
 
     try {
       await addWorkspaceRecord('evaluationResults', result);
     } catch (cause) {
-      setPersistenceError(
+      setLocalPersistenceError(
         cause instanceof Error ? cause.message : 'Unable to persist evaluation result.',
       );
 
@@ -695,7 +669,7 @@ export function EvaluationWorkbench() {
               setSaving(true);
               saveSuite()
                 .catch((cause: unknown) => {
-                  setPersistenceError(
+                  setLocalPersistenceError(
                     cause instanceof Error ? cause.message : 'Unable to save evaluation suite.',
                   );
                 })
@@ -861,7 +835,7 @@ export function EvaluationWorkbench() {
                     }
                     disabled={evaluationMode === 'inspect'}
                     onValueChange={(value) => {
-                      setExecutionId(value);
+                      setSelectedExecutionId(value);
                       setActiveResultId(undefined);
                     }}
                   >
@@ -1223,7 +1197,7 @@ export function EvaluationWorkbench() {
                 disabled={duration === undefined || !storedRecord}
                 onClick={() => {
                   runEvaluation().catch((cause: unknown) =>
-                    setPersistenceError(
+                    setLocalPersistenceError(
                       cause instanceof Error
                         ? cause.message
                         : 'Unable to persist evaluation result.',

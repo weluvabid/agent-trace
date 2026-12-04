@@ -1,3 +1,4 @@
+import { RUNTIME_INTENTS } from '@/config/intents';
 import type { RuntimeCommand, RuntimeMessage, SimulationRecord } from './contracts';
 import {
   failRunningExecutionAfterWorkerCrash,
@@ -24,10 +25,11 @@ export class SimulationWorkerClient {
   }
 
   private readonly handleMessage = (event: MessageEvent<RuntimeMessage>): void => {
-    if (event.data.type === 'execution.updated') {
+    if (event.data.type === RUNTIME_INTENTS.executionUpdated) {
       this.trackExecution(event.data.record);
     } else if (
-      (event.data.type === 'command.accepted' || event.data.type === 'command.error') &&
+      (event.data.type === RUNTIME_INTENTS.commandAccepted ||
+        event.data.type === RUNTIME_INTENTS.commandError) &&
       this.activeRequestIds.has(event.data.requestId)
     ) {
       this.activeRequestIds.delete(event.data.requestId);
@@ -64,7 +66,7 @@ export class SimulationWorkerClient {
 
           if (changed && record) {
             this.trackExecution(record);
-            const update: RuntimeMessage = { type: 'execution.updated', record };
+            const update: RuntimeMessage = { type: RUNTIME_INTENTS.executionUpdated, record };
 
             for (const listener of this.listeners) listener(update);
           }
@@ -92,7 +94,7 @@ export class SimulationWorkerClient {
 
   private readonly handleError = (event: ErrorEvent): void => {
     const message: RuntimeMessage = {
-      type: 'runtime.error',
+      type: RUNTIME_INTENTS.runtimeError,
       message: event.message || 'Simulation worker failed unexpectedly.',
     };
 
@@ -120,7 +122,7 @@ export class SimulationWorkerClient {
       throw new Error('Simulation worker client has been disposed.');
     }
 
-    if (command.type === 'simulation.start') {
+    if (command.type === RUNTIME_INTENTS.simulationStart) {
       this.activeRequestIds.add(command.requestId);
     }
 

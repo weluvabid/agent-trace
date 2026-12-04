@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import {
@@ -30,7 +30,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { compareEvaluations, compareTraces } from '@/comparison/compare';
-import { indexedDbExecutionRepository } from '@/persistence/repository';
+import { useExecutionRecords } from '@/hooks/use-execution-records';
 import type { SimulationRecord } from '@/runtime/contracts';
 import type { EvaluationSuite, Execution, TraceEvent } from '@/domain/model';
 import { initialEvaluationSuites } from '@/evaluation/suites';
@@ -95,31 +95,17 @@ export function VersionComparison() {
   const [suiteKey, setSuiteKey] = useState(
     `${initialEvaluationSuites[0].id}:v${initialEvaluationSuites[0].version}`,
   );
-  const [records, setRecords] = useState<SimulationRecord[]>([]);
-  const [baselineId, setBaselineId] = useState('');
-  const [candidateId, setCandidateId] = useState('');
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { records, error: executionLoadError } = useExecutionRecords();
+  const [selectedBaselineId, setSelectedBaselineId] = useState('');
+  const [selectedCandidateId, setSelectedCandidateId] = useState('');
+  const [suiteLoadError, setSuiteLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
 
-    Promise.all([
-      indexedDbExecutionRepository.list(),
-      listWorkspaceRecords<{ id: string; suite: EvaluationSuite }>('evaluationSuites'),
-    ])
-      .then(([items, storedSuites]) => {
+    listWorkspaceRecords<{ id: string; suite: EvaluationSuite }>('evaluationSuites')
+      .then((storedSuites) => {
         if (cancelled) return;
-
-        setRecords(items);
-        const eligible = items.filter(
-          (item) =>
-            ['completed', 'failed', 'cancelled'].includes(item.execution.status) &&
-            Boolean(item.execution.completedAt),
-        );
-
-        if (eligible[0]) setBaselineId(eligible[0].execution.id);
-
-        if (eligible[1]) setCandidateId(eligible[1].execution.id);
 
         const suiteMap = new Map(
           [...initialEvaluationSuites, ...storedSuites.map((item) => item.suite)].map((item) => [
@@ -132,8 +118,8 @@ export function VersionComparison() {
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
-          setLoadError(
-            cause instanceof Error ? cause.message : 'Unable to load persisted executions.',
+          setSuiteLoadError(
+            cause instanceof Error ? cause.message : 'Unable to load evaluation suites.',
           );
         }
       });
@@ -142,12 +128,22 @@ export function VersionComparison() {
       cancelled = true;
     };
   }, []);
+
   const suite = suites.find((item) => `${item.id}:v${item.version}` === suiteKey) ?? suites[0];
   const eligibleRecords = records.filter(
     (item) =>
       ['completed', 'failed', 'cancelled'].includes(item.execution.status) &&
       Boolean(item.execution.completedAt),
   );
+  const baselineId = eligibleRecords.some((record) => record.execution.id === selectedBaselineId)
+    ? selectedBaselineId
+    : (eligibleRecords[0]?.execution.id ?? '');
+  const candidateId = eligibleRecords.some(
+    (record) => record.execution.id === selectedCandidateId && record.execution.id !== baselineId,
+  )
+    ? selectedCandidateId
+    : (eligibleRecords.find((record) => record.execution.id !== baselineId)?.execution.id ?? '');
+  const loadError = executionLoadError ?? suiteLoadError;
   const baselineRecord = records.find((item) => item.execution.id === baselineId);
   const candidateRecord = records.find((item) => item.execution.id === candidateId);
   const emptyRun: {
@@ -190,55 +186,50 @@ export function VersionComparison() {
     candidate.execution.completedAt,
   );
 
-  const traceComparison = useMemo(
-    () => compareTraces(baseline.events, candidate.events, baselineDuration, candidateDuration),
-    [baseline.events, candidate.events, baselineDuration, candidateDuration],
+  const baselineEvents = baselineRecord?.events ?? [];
+  const candidateEvents = candidateRecord?.events ?? [];
+  const traceComparison = compareTraces(
+    baselineEvents,
+    candidateEvents,
+    baselineDuration,
+    candidateDuration,
   );
 
-  const evaluationComparison = useMemo(() => {
-    if (!baselineRecord || !candidateRecord) return undefined;
-
-    const baselineResult = evaluateExecution(
-      baseline.execution.id,
-      suite,
-      baseline.events,
-      baselineDuration,
-      undefined,
-      {
-        executionStatus: baseline.execution.status,
-        agentVersionId: baseline.execution.agentVersionId,
-        executionStartedAt: baseline.execution.startedAt,
-        executionCompletedAt: baseline.execution.completedAt,
-        configHash: baselineRecord.configHash,
-        algorithmVersion: baselineRecord?.algorithmVersion,
-      },
-    );
-    const candidateResult = evaluateExecution(
-      candidate.execution.id,
-      suite,
-      candidate.events,
-      candidateDuration,
-      undefined,
-      {
-        executionStatus: candidate.execution.status,
-        agentVersionId: candidate.execution.agentVersionId,
-        executionStartedAt: candidate.execution.startedAt,
-        executionCompletedAt: candidate.execution.completedAt,
-        configHash: candidateRecord.configHash,
-        algorithmVersion: candidateRecord?.algorithmVersion,
-      },
-    );
-
-    return compareEvaluations(baselineResult, candidateResult);
-  }, [
-    baseline,
-    baselineDuration,
-    baselineRecord,
-    candidate,
-    candidateDuration,
-    candidateRecord,
-    suite,
-  ]);
+  const evaluationComparison =
+    baselineRecord && candidateRecord
+      ? compareEvaluations(
+          evaluateExecution(
+            baselineRecord.execution.id,
+            suite,
+            baselineEvents,
+            baselineDuration,
+            undefined,
+            {
+              executionStatus: baselineRecord.execution.status,
+              agentVersionId: baselineRecord.execution.agentVersionId,
+              executionStartedAt: baselineRecord.execution.startedAt,
+              executionCompletedAt: baselineRecord.execution.completedAt,
+              configHash: baselineRecord.configHash,
+              algorithmVersion: baselineRecord.algorithmVersion,
+            },
+          ),
+          evaluateExecution(
+            candidateRecord.execution.id,
+            suite,
+            candidateEvents,
+            candidateDuration,
+            undefined,
+            {
+              executionStatus: candidateRecord.execution.status,
+              agentVersionId: candidateRecord.execution.agentVersionId,
+              executionStartedAt: candidateRecord.execution.startedAt,
+              executionCompletedAt: candidateRecord.execution.completedAt,
+              configHash: candidateRecord.configHash,
+              algorithmVersion: candidateRecord.algorithmVersion,
+            },
+          ),
+        )
+      : undefined;
 
   const passRateDelta = evaluationComparison?.passRateDeltaPercentagePoints ?? 0;
   const durationDelta = traceComparison.durationDeltaPercent;
@@ -316,7 +307,7 @@ export function VersionComparison() {
                 <Select
                   value={baselineId}
                   onValueChange={(value) => {
-                    if (value !== candidateId) setBaselineId(value);
+                    if (value !== candidateId) setSelectedBaselineId(value);
                   }}
                 >
                   <SelectTrigger id="baseline-version" className="w-full min-w-0">
@@ -343,7 +334,7 @@ export function VersionComparison() {
                 <Select
                   value={candidateId}
                   onValueChange={(value) => {
-                    if (value !== baselineId) setCandidateId(value);
+                    if (value !== baselineId) setSelectedCandidateId(value);
                   }}
                 >
                   <SelectTrigger id="candidate-version" className="w-full min-w-0">

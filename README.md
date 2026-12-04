@@ -31,6 +31,7 @@ pnpm check
 ## Runtime architecture
 
 - `src/domain/` — execution contracts, state transitions, and approval invariants.
+- `src/application/` — shared client-side application state; Zustand stores hold ephemeral state while IndexedDB remains authoritative.
 - `src/runtime/` — seeded random generation, rule-based simulation policy, simulated tools, worker protocol, and population statistics.
 - `src/workers/` — dedicated Web Worker that runs simulations and persists execution updates.
 - `src/persistence/` — IndexedDB workspace, execution repository, request ledger, worker ownership, and recovery.
@@ -38,7 +39,10 @@ pnpm check
 - `src/evaluation/` — versioned evaluation suites and deterministic assertions.
 - `src/comparison/` — structural trace comparison and evaluation regression analysis.
 - `src/app/` — Next.js App Router pages and server boundaries.
-- `src/components/` — execution explorer, inline trace inspection, evaluation workbench, and version comparison UI.
+- `src/features/` — feature configuration and presentation-specific models.
+- `src/hooks/` — browser lifecycle and React integration for execution data and worker runtime.
+- `src/config/` — stable application intent identifiers and shared UI labels.
+- `src/components/` — shared shadcn/ReUI primitives and feature UI composition.
 
 ## Local simulation
 

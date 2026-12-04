@@ -1,12 +1,31 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronRight, CircleDot, Clock3, Wrench } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  CircleDot,
+  Clock3,
+  FileText,
+  Search,
+  ShieldCheck,
+  UserRound,
+  Wrench,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Trace, TraceDescription, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import type { ExecutionViewModel, RuntimeMessage, SimulationRecord } from '@/runtime/contracts';
 import type { Execution, ReconstructedTrace, TraceEvent } from '@/domain/model';
 import { SimulationWorkerClient } from '@/runtime/worker-client';
@@ -72,43 +91,6 @@ function eventSummary(event: TraceEvent): string {
   return `${Object.keys(payload).length} payload field${Object.keys(payload).length === 1 ? '' : 's'}`;
 }
 
-function eventTone(type: TraceEvent['type']): string {
-  switch (type) {
-    case 'error':
-      return 'border-red-500 bg-red-500';
-    case 'output':
-      return 'border-emerald-500 bg-emerald-500';
-    case 'approval_requested':
-      return 'border-amber-500 bg-amber-500';
-    default:
-      return 'border-muted-foreground bg-card';
-  }
-}
-
-function eventDepth(event: TraceEvent, eventsById: ReadonlyMap<string, TraceEvent>): number {
-  let depth = 0;
-  let parentId = event.parentEventId;
-  const visited = new Set<string>([event.id]);
-
-  while (parentId) {
-    if (visited.has(parentId)) {
-      break;
-    }
-
-    visited.add(parentId);
-    const parent = eventsById.get(parentId);
-
-    if (!parent) {
-      break;
-    }
-
-    depth += 1;
-    parentId = parent.parentEventId;
-  }
-
-  return Math.min(depth, 6);
-}
-
 export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps) {
   const [events, setEvents] = useState<readonly TraceEvent[]>(trace.events);
   const workerRef = useRef<SimulationWorkerClient | null>(null);
@@ -116,6 +98,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
   const [pendingAction, setPendingAction] = useState(false);
   const [selectedEventId, setSelectedEventId] = useState(trace.events[0]?.id ?? '');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
 
   useEffect(() => {
     const worker = new SimulationWorkerClient();
@@ -224,6 +207,106 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
     }
   }
 
+  const renderEventDetails = (event: TraceEvent | undefined) => (
+    <>
+      {event ? (
+        <>
+          <div className="mb-3 flex min-w-0 items-center gap-2">
+            <CircleDot className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate text-sm font-medium">{formatTraceEventType(event.type)}</span>
+            <span className="ml-auto truncate font-mono text-[10px] text-muted-foreground">
+              {event.id}
+            </span>
+          </div>
+          <Tabs defaultValue="payload">
+            <TabsList className="w-full">
+              <TabsTrigger value="payload" className="flex-1">
+                Payload
+              </TabsTrigger>
+              <TabsTrigger value="metadata" className="flex-1">
+                Metadata
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="payload" className="mt-3">
+              <pre className="max-h-[min(420px,45dvh)] overflow-auto rounded-md border bg-card p-3 text-xs leading-6">
+                <code>{JSON.stringify(event.payload, null, 2)}</code>
+              </pre>
+            </TabsContent>
+            <TabsContent value="metadata" className="mt-3 space-y-3 text-xs">
+              {[
+                ['Event type', event.type],
+                ['Event ID', event.id],
+                ['Execution ID', event.executionId],
+                ['Sequence', String(event.sequence)],
+                ['Parent event', event.parentEventId ?? 'Root event'],
+                ['Timestamp', event.timestamp],
+                [
+                  'Duration',
+                  event.durationMs === undefined ? 'Not recorded' : `${event.durationMs} ms`,
+                ],
+              ].map(([label, value]) => (
+                <div key={label} className="flex items-start justify-between gap-4">
+                  <span className="shrink-0 text-muted-foreground">{label}</span>
+                  <span className="min-w-0 break-all text-right font-mono">{value}</span>
+                </div>
+              ))}
+            </TabsContent>
+          </Tabs>
+        </>
+      ) : (
+        <p className="py-8 text-center text-sm text-muted-foreground">
+          Select an event to inspect its payload and metadata.
+        </p>
+      )}
+    </>
+  );
+
+  const renderRuntimeContext = () => (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 text-xs font-medium">
+        <Wrench className="size-3.5 text-muted-foreground" /> Runtime context
+      </div>
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-muted-foreground">Runtime</span>
+        <span>AgentTrace Simulator</span>
+      </div>
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-muted-foreground">Errors</span>
+        <span className="tabular-nums">{errorCount}</span>
+      </div>
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-muted-foreground">Source</span>
+        <Badge variant="outline" className="text-[10px]">
+          {scenario.execution.isSimulated ? 'Simulated' : 'Live provider'}
+        </Badge>
+      </div>
+    </div>
+  );
+
+  const eventIcon = (event: TraceEvent) => {
+    switch (event.type) {
+      case 'input':
+        return <UserRound aria-hidden="true" />;
+      case 'planning':
+      case 'reasoning_summary':
+        return <Bot aria-hidden="true" />;
+      case 'context_retrieval':
+        return <Search aria-hidden="true" />;
+      case 'tool_call':
+      case 'tool_result':
+        return <Wrench aria-hidden="true" />;
+      case 'approval_requested':
+      case 'approval_resolved':
+        return <ShieldCheck aria-hidden="true" />;
+      case 'output':
+        return <CheckCircle2 aria-hidden="true" />;
+      case 'error':
+        return <AlertTriangle aria-hidden="true" />;
+      default:
+        return <FileText aria-hidden="true" />;
+    }
+  };
+
   return (
     <main className="mx-auto max-w-[1600px] space-y-5 p-4 sm:p-6">
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -302,14 +385,14 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
         </Card>
       ) : null}
 
-      <section className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)]">
-        <Card className="gap-0 overflow-hidden py-0">
+      <section className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)]">
+        <Card className="min-w-0 gap-0 overflow-hidden py-0">
           <CardHeader className="border-b py-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <CardTitle className="text-sm">Trace timeline</CardTitle>
+                <CardTitle className="text-sm">Execution trace</CardTitle>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Ordered by logical sequence, not event arrival time
+                  Steps are ordered by logical sequence, not event arrival time.
                 </p>
               </div>
               <Badge variant="outline" className="font-mono text-[10px]">
@@ -317,76 +400,65 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
               </Badge>
             </div>
           </CardHeader>
-          <CardContent className="p-0">
+          <CardContent className="min-w-0 p-3 sm:p-4">
             {currentTrace.events.length === 0 ? (
               <div className="p-8 text-center text-sm text-muted-foreground">
                 No valid trace events are available for this execution.
               </div>
             ) : (
-              <div className="divide-y divide-border">
-                {currentTrace.events.map((event, index) => {
+              <Trace className="min-w-0">
+                {currentTrace.events.map((event) => {
                   const selected = selectedEvent?.id === event.id;
-                  const depth = eventDepth(event, eventsById);
+                  const summary = eventSummary(event);
 
                   return (
-                    <Button
+                    <button
                       key={event.id}
                       type="button"
-                      variant="ghost"
                       aria-pressed={selected}
-                      onClick={() => setSelectedEventId(event.id)}
-                      className={`group flex w-full min-w-0 items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/50 focus-visible:bg-accent/50 ${selected ? 'bg-accent/70' : ''}`}
+                      onClick={() => {
+                        setSelectedEventId(event.id);
+
+                        if (window.matchMedia('(max-width: 1279px)').matches)
+                          setMobileDetailsOpen(true);
+                      }}
+                      className={`block w-full min-w-0 rounded-md text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? 'bg-accent/70' : 'hover:bg-accent/40'}`}
                     >
-                      <span className="w-9 shrink-0 pt-0.5 text-right font-mono text-[11px] text-muted-foreground">
-                        #{event.sequence}
-                      </span>
-                      <span className="relative flex w-4 shrink-0 justify-center self-stretch">
-                        {index !== currentTrace.events.length - 1 ? (
-                          <span className="absolute top-3 bottom-[-13px] w-px bg-border" />
-                        ) : null}
-                        <span
-                          className={`relative mt-1 size-2.5 shrink-0 rounded-full border ${eventTone(event.type)}`}
-                        />
-                      </span>
-                      <span
-                        className="min-w-0 flex-1"
-                        style={{ paddingInlineStart: `${depth * 14}px` }}
+                      <TraceLine
+                        status={event.type === 'error' ? 'error' : undefined}
+                        className="px-2 py-2.5"
                       >
-                        <span className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-medium capitalize">
-                            {formatTraceEventType(event.type)}
+                        <TraceIcon>{eventIcon(event)}</TraceIcon>
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span className="flex min-w-0 items-center gap-2">
+                            <TraceTitle className="min-w-0 flex-1">
+                              {formatTraceEventType(event.type)}
+                              {event.type === 'error' ? ' — Failed' : ''}
+                            </TraceTitle>
+                            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                              #{event.sequence}
+                            </span>
                           </span>
-                          {event.type === 'error' ? (
-                            <Badge variant="destructive" className="text-[10px]">
-                              Error
-                            </Badge>
+                          {summary ? (
+                            <TraceDescription className="line-clamp-2 break-words text-xs">
+                              {summary}
+                            </TraceDescription>
                           ) : null}
-                          {event.parentEventId ? (
-                            <Badge variant="outline" className="text-[10px]">
-                              Nested
-                            </Badge>
-                          ) : null}
-                          <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">
-                            {formatTimestamp(event.timestamp)}
-                          </span>
                         </span>
-                        <span className="mt-1 block truncate text-xs text-muted-foreground">
-                          {eventSummary(event)}
+                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                          {formatTimestamp(event.timestamp)}
                         </span>
-                      </span>
-                      <ChevronRight
-                        className={`mt-1 size-4 shrink-0 text-muted-foreground transition-transform ${selected ? 'translate-x-0.5' : 'opacity-0 group-hover:opacity-100'}`}
-                      />
-                    </Button>
+                      </TraceLine>
+                    </button>
                   );
                 })}
-              </div>
+              </Trace>
             )}
           </CardContent>
         </Card>
 
-        <div className="space-y-4">
-          <Card className="gap-0 py-0">
+        <div className="hidden min-w-0 space-y-4 xl:block">
+          <Card className="min-w-0 gap-0 overflow-hidden py-0">
             <CardHeader className="border-b py-4">
               <div className="flex items-center justify-between gap-2">
                 <CardTitle className="text-sm">Event inspector</CardTitle>
@@ -397,83 +469,12 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
                 ) : null}
               </div>
             </CardHeader>
-            <CardContent className="p-4">
-              {selectedEvent ? (
-                <>
-                  <div className="mb-3 flex min-w-0 items-center gap-2">
-                    <CircleDot className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate text-sm font-medium capitalize">
-                      {formatTraceEventType(selectedEvent.type)}
-                    </span>
-                    <span className="ml-auto truncate font-mono text-[10px] text-muted-foreground">
-                      {selectedEvent.id}
-                    </span>
-                  </div>
-                  <Tabs defaultValue="payload">
-                    <TabsList className="w-full">
-                      <TabsTrigger value="payload" className="flex-1">
-                        Payload
-                      </TabsTrigger>
-                      <TabsTrigger value="metadata" className="flex-1">
-                        Metadata
-                      </TabsTrigger>
-                    </TabsList>
-                    <TabsContent value="payload" className="mt-3">
-                      <pre className="max-h-[420px] overflow-auto rounded-md border bg-card p-3 text-xs leading-6">
-                        <code>{JSON.stringify(selectedEvent.payload, null, 2)}</code>
-                      </pre>
-                    </TabsContent>
-                    <TabsContent value="metadata" className="mt-3 space-y-3 text-xs">
-                      {[
-                        ['Event type', selectedEvent.type],
-                        ['Event ID', selectedEvent.id],
-                        ['Execution ID', selectedEvent.executionId],
-                        ['Sequence', String(selectedEvent.sequence)],
-                        ['Parent event', selectedEvent.parentEventId ?? 'Root event'],
-                        ['Timestamp', selectedEvent.timestamp],
-                        [
-                          'Duration',
-                          selectedEvent.durationMs === undefined
-                            ? 'Not recorded'
-                            : `${selectedEvent.durationMs} ms`,
-                        ],
-                      ].map(([label, value]) => (
-                        <div key={label} className="flex items-start justify-between gap-4">
-                          <span className="shrink-0 text-muted-foreground">{label}</span>
-                          <span className="min-w-0 break-all text-right font-mono">{value}</span>
-                        </div>
-                      ))}
-                    </TabsContent>
-                  </Tabs>
-                </>
-              ) : (
-                <p className="py-8 text-center text-sm text-muted-foreground">
-                  Select an event to inspect its payload and metadata.
-                </p>
-              )}
+            <CardContent className="min-w-0 p-4">
+              {renderEventDetails(selectedEvent)}
               <Separator className="my-4" />
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 text-xs font-medium">
-                  <Wrench className="size-3.5 text-muted-foreground" /> Runtime context
-                </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">Runtime</span>
-                  <span>AgentTrace Simulator</span>
-                </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">Errors</span>
-                  <span className="tabular-nums">{errorCount}</span>
-                </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">Source</span>
-                  <Badge variant="outline" className="text-[10px]">
-                    {scenario.execution.isSimulated ? 'Simulated' : 'Live provider'}
-                  </Badge>
-                </div>
-              </div>
+              {renderRuntimeContext()}
             </CardContent>
           </Card>
-
           <Card className="gap-0 py-0">
             <CardHeader className="border-b py-3">
               <div className="flex items-center justify-between gap-2">
@@ -538,6 +539,74 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
           </Card>
         </div>
       </section>
+
+      <Sheet open={mobileDetailsOpen} onOpenChange={setMobileDetailsOpen}>
+        <SheetContent
+          side="bottom"
+          className="h-[88dvh] overflow-y-auto rounded-t-xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))] xl:hidden"
+        >
+          <SheetHeader className="px-0 pr-8">
+            <SheetTitle>Event inspector</SheetTitle>
+            <SheetDescription>
+              Inspect the selected event&apos;s recorded payload and metadata.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="min-w-0 space-y-4">
+            {renderEventDetails(selectedEvent)}
+            <Separator />
+            {renderRuntimeContext()}
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <Card className="gap-0 py-0 xl:hidden">
+        <CardHeader className="border-b py-3">
+          <div className="flex items-center justify-between gap-2">
+            <CardTitle className="text-sm">Trace integrity</CardTitle>
+            {hasIntegrityIssues ? (
+              <Badge variant="destructive" className="text-[10px]">
+                Attention required
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="border-emerald-900/70 text-emerald-400">
+                <CheckCircle2 className="size-3" /> Valid
+              </Badge>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3 p-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-md border bg-card p-3">
+              <p className="text-[11px] text-muted-foreground">Sequence gaps</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">{currentTrace.gaps.length}</p>
+            </div>
+            <div className="rounded-md border bg-card p-3">
+              <p className="text-[11px] text-muted-foreground">Integrity issues</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">
+                {currentTrace.issues.length}
+              </p>
+            </div>
+          </div>
+          {currentTrace.gaps.map((gap) => (
+            <p key={`${gap.fromSequence}-${gap.toSequence}`} className="text-xs">
+              Missing sequence range{' '}
+              <span className="font-mono">
+                {gap.fromSequence}–{gap.toSequence}
+              </span>
+            </p>
+          ))}
+          {currentTrace.issues.map((issue, index) => (
+            <p key={`${issue.code}-${issue.eventId}-${index}`} className="break-words text-xs">
+              <span className="font-medium">{formatTraceIssue(issue.code)}</span> · {issue.detail}
+            </p>
+          ))}
+          {!hasIntegrityIssues ? (
+            <p className="text-xs text-muted-foreground">
+              No sequence gaps or integrity violations were detected in this trace.
+            </p>
+          ) : null}
+        </CardContent>
+      </Card>
     </main>
   );
 }

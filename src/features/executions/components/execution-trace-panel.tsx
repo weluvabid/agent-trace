@@ -14,14 +14,14 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { CollapsibleCard } from '@/components/reui/c-collapsible-4';
-import type { ReconstructedTrace, TraceEvent } from '@/domain/model';
+import type { Execution, ReconstructedTrace, TraceEvent } from '@/domain/model';
 import { formatTraceEventType } from '@/lib/observability-labels';
 import { formatTraceTimestamp, getTraceEventSummary } from '@/features/executions/trace-formatters';
 
 interface ExecutionTracePanelProps {
   readonly trace: ReconstructedTrace;
   readonly errorCount: number;
-  readonly isSimulated: boolean;
+  readonly execution: Pick<Execution, 'provider' | 'model' | 'isSimulated'>;
   readonly selectedEventId: string;
   readonly expandedEventId: string | null;
   readonly onSelectEvent: (eventId: string) => void;
@@ -101,11 +101,19 @@ function EventDetails({ event }: { readonly event: TraceEvent }) {
 
 function RuntimeContext({
   errorCount,
-  isSimulated,
+  execution,
 }: {
   readonly errorCount: number;
-  readonly isSimulated: boolean;
+  readonly execution: Pick<Execution, 'provider' | 'model' | 'isSimulated'>;
 }) {
+  const isGroq = execution.provider === 'groq';
+  const runtimeLabel = isGroq ? 'Groq inference' : 'AgentTrace Simulator';
+  const sourceLabel = isGroq
+    ? 'Groq'
+    : execution.isSimulated
+      ? 'Deterministic'
+      : 'External provider';
+
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2 text-xs font-medium">
@@ -113,8 +121,14 @@ function RuntimeContext({
       </div>
       <div className="flex items-center justify-between text-xs">
         <span className="text-muted-foreground">Runtime</span>
-        <span>AgentTrace Simulator</span>
+        <span>{runtimeLabel}</span>
       </div>
+      {execution.model ? (
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-muted-foreground">Model</span>
+          <span className="font-mono">{execution.model}</span>
+        </div>
+      ) : null}
       <div className="flex items-center justify-between text-xs">
         <span className="text-muted-foreground">Errors</span>
         <span className="tabular-nums">{errorCount}</span>
@@ -122,7 +136,7 @@ function RuntimeContext({
       <div className="flex items-center justify-between text-xs">
         <span className="text-muted-foreground">Source</span>
         <Badge variant="outline" className="text-[10px]">
-          {isSimulated ? 'Simulated' : 'Live provider'}
+          {sourceLabel}
         </Badge>
       </div>
     </div>
@@ -132,7 +146,7 @@ function RuntimeContext({
 export function ExecutionTracePanel({
   trace,
   errorCount,
-  isSimulated,
+  execution,
   selectedEventId,
   expandedEventId,
   onSelectEvent,
@@ -223,7 +237,7 @@ export function ExecutionTracePanel({
                       </div>
                       <EventDetails event={event} />
                       <Separator />
-                      <RuntimeContext errorCount={errorCount} isSimulated={isSimulated} />
+                      <RuntimeContext errorCount={errorCount} execution={execution} />
                     </div>
                   ) : null}
                 </CollapsibleCard>

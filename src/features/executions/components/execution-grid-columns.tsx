@@ -23,11 +23,11 @@ export const EXECUTION_GRID_COLUMNS: ColumnDef<DataGridFeatures, ExecutionGridRo
           {row.original.id}
         </Link>
         <p className="text-[11px] text-muted-foreground">
-          {row.original.record.execution.model
-            ? `Groq · ${row.original.record.execution.model}`
+          {row.original.record.execution.provider === 'groq'
+            ? `Groq · ${row.original.record.execution.model ?? 'Model pending'}`
             : row.original.record.execution.isSimulated
               ? 'Local simulation'
-              : 'Live execution'}
+              : 'External execution'}
         </p>
       </div>
     ),

@@ -36,7 +36,7 @@ function durationMs(startedAt: string, completedAt?: string): number {
 
 function toComparisonRun(record: SimulationRecord): ComparisonRun {
   return {
-    agentName: 'Local simulation',
+    agentName: record.execution.provider === 'groq' ? 'Groq research agent' : 'Local simulation',
     agentVersion: record.algorithmVersion,
     agentVersionId: record.execution.agentVersionId,
     configurationHash: record.configHash,

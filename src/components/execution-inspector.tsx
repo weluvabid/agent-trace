@@ -38,7 +38,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
         <ExecutionTracePanel
           trace={inspector.currentTrace}
           errorCount={inspector.errorCount}
-          isSimulated={inspector.execution.isSimulated}
+          execution={inspector.execution}
           selectedEventId={inspector.selectedEventId}
           expandedEventId={inspector.expandedEventId}
           onSelectEvent={inspector.setSelectedEventId}

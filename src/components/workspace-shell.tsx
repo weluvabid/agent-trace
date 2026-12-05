@@ -84,9 +84,9 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
           <SidebarGroup>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton tooltip="Local agent runtime" disabled>
+                <SidebarMenuButton tooltip="Execution runtime" disabled>
                   <Bot />
-                  <span>Local agent runtime</span>
+                  <span>Execution runtime</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
@@ -111,7 +111,7 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
           <span className="text-muted-foreground">/</span>
           <span className="text-sm font-medium">{activeLabel}</span>
           <div className="ml-auto hidden items-center gap-2 sm:flex">
-            <Badge variant="outline">Local simulation</Badge>
+            <Badge variant="outline">Browser runtime</Badge>
             <Badge variant="secondary">IndexedDB</Badge>
           </div>
         </header>

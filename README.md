@@ -1,8 +1,8 @@
 # AgentTrace
 
-AgentTrace is a browser-based agent execution workbench for exploring execution traces, evaluating behaviour, and comparing agent versions.
+AgentTrace is a browser-based agent execution workbench for exploring agent runs, inspecting execution traces, evaluating behaviour, and comparing agent versions.
 
-The local runtime generates reproducible executions in a dedicated Web Worker. Execution records and trace events are persisted incrementally in IndexedDB and can be inspected through the workspace. See [the architecture guide](docs/architecture.md) for the runtime, persistence, coordination, trace, evaluation, and comparison design.
+It provides a reproducible local simulation runtime and a Groq-backed agent runtime. Both run through a dedicated Web Worker and share the same fixture-backed tools. Execution records and trace events are persisted incrementally in IndexedDB and can be inspected through the workspace. See [the architecture guide](docs/architecture.md) for the runtime, persistence, coordination, trace, evaluation, and comparison design.
 
 ## Requirements
 
@@ -75,7 +75,7 @@ Population statistics include completion and failure rates, mean, median, and P9
 The execution explorer supports two runtimes:
 
 - **Local simulation** uses the seeded, rule-based policy and is reproducible.
-- **Groq inference** uses the configured Groq chat model to select tools and produce a final response. Read-only and computational tool calls execute against the shared local fixture registry. For consequential actions, `request_human_approval` pauses the owning worker and persists a pending approval in IndexedDB. Approving resumes the same Groq conversation; rejecting records the decision and cancels the execution.
+- **Groq inference** uses the configured Groq chat model to select tools and produce a final response. Read-only and computational tool calls execute against the shared local fixture registry. For consequential actions, `request_human_approval` pauses the owning worker and persists a pending approval in IndexedDB. Approving resumes the same Groq conversation; rejecting records the decision, completes the execution with a rejection outcome, and does not perform the requested action. A user-requested stop is a separate cancellation path.
 
 Copy `.env.example` to `.env.local` and configure the server-only credentials:
 

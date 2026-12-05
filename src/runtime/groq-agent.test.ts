@@ -42,7 +42,7 @@ describe('Groq agent runtime', () => {
     const events: unknown[] = [];
 
     const result = await executeGroqAgent({
-      input: 'Research the refund policy.',
+      input: 'Retrieve the annual subscription policy document.',
       config: { ...DEFAULT_SIMULATION_CONFIG, maxSteps: 4 },
       executionId: 'execution-groq-1',
       signal: new AbortController().signal,
@@ -132,6 +132,56 @@ describe('Groq agent runtime', () => {
       }),
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops repeated identical tool calls instead of exhausting the step limit', async () => {
+    const repeatedToolCall = (id: string) =>
+      completion({
+        model: 'test-model',
+        message: {
+          content: null,
+          tool_calls: [
+            {
+              id,
+              type: 'function',
+              function: {
+                name: 'fetch_document',
+                arguments: JSON.stringify({ documentId: 'policy-v3' }),
+              },
+            },
+          ],
+        },
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+      });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(repeatedToolCall('call-1'))
+      .mockResolvedValueOnce(repeatedToolCall('call-2'))
+      .mockResolvedValueOnce(repeatedToolCall('call-3'));
+    const events: { type: string; payload: unknown }[] = [];
+
+    await expect(
+      executeGroqAgent({
+        input: 'Research the refund policy.',
+        config: { ...DEFAULT_SIMULATION_CONFIG, maxSteps: 8 },
+        executionId: 'execution-groq-loop-guard',
+        signal: new AbortController().signal,
+        fetcher,
+        onEvent: async (event) => {
+          events.push(event);
+        },
+      }),
+    ).rejects.toThrow('Groq repeated fetch_document with identical arguments three times.');
+
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'tool_result',
+          payload: expect.objectContaining({ error: 'duplicate_tool_call' }),
+        }),
+      ]),
+    );
   });
 });
 

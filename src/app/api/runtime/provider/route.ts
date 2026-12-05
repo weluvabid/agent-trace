@@ -44,7 +44,8 @@ const groqTools = [
     type: 'function',
     function: {
       name: 'search_knowledge_base',
-      description: 'Search the local knowledge-base fixture for relevant policy documents.',
+      description:
+        'Search the local knowledge-base fixture. Returns document IDs, titles and snippets; choose the most relevant document ID before calling fetch_document.',
       parameters: {
         type: 'object',
         properties: { query: { type: 'string', minLength: 1, maxLength: 500 } },
@@ -57,7 +58,8 @@ const groqTools = [
     type: 'function',
     function: {
       name: 'fetch_document',
-      description: 'Fetch a policy document from the local document fixture.',
+      description:
+        'Fetch exactly the document identified by documentId. The result documentId always matches the requested ID; unknown IDs return document_not_found. Do not repeat an identical request.',
       parameters: {
         type: 'object',
         properties: { documentId: { type: 'string', minLength: 1, maxLength: 128 } },

@@ -63,6 +63,7 @@ const SYSTEM_PROMPT = [
   'Do not claim to perform actions that are not exposed as tools.',
   'For any refund, reimbursement, or credit-related task, you MUST call request_human_approval after retrieving relevant evidence and before producing a final answer. Do not treat explaining policy as authorization to issue a refund; the approval request is a required control step for this demonstration workflow.',
   'Never skip the approval request because you believe the answer is informational or because no external credit tool is available.',
+  'Do not repeat a tool call with the same arguments. Use the result already returned. If a tool reports an error or missing document, explain the limitation or choose a different relevant document instead of retrying the same call.',
   'Base the final answer only on the task and tool results. State uncertainty when evidence is insufficient.',
   'When you have enough evidence and completed any required approval step, respond with a concise final answer.',
 ].join(' ');
@@ -126,6 +127,7 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
   let sequence = 0;
   let toolCalls = 0;
   let approvalRequested = false;
+  const toolCallFingerprints = new Map<string, number>();
 
   const emit = async (
     type: TraceEvent['type'],
@@ -217,6 +219,11 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
           throw new Error(`Groq returned invalid arguments for ${call.function.name}.`);
         }
 
+        const fingerprint = `${call.function.name}:${stableStringify(args)}`;
+        const repeatedCalls = toolCallFingerprints.get(fingerprint) ?? 0;
+
+        toolCallFingerprints.set(fingerprint, repeatedCalls + 1);
+
         await emit('tool_call', {
           tool: call.function.name,
           arguments: args,
@@ -227,10 +234,48 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
           decisionLatencyMs: durationMs,
         });
 
+        if (repeatedCalls >= 1) {
+          if (repeatedCalls >= 2) {
+            throw new Error(
+              `Groq repeated ${call.function.name} with identical arguments three times.`,
+            );
+          }
+
+          const duplicateResult = {
+            tool: call.function.name,
+            error: 'duplicate_tool_call',
+            message:
+              'This exact tool call was already executed. Use its previous result instead of repeating it.',
+          };
+
+          toolCalls += 1;
+          await emit('tool_result', {
+            ...duplicateResult,
+            provider: 'groq',
+            executionMode: 'runtime_guard',
+            toolCallId: call.id,
+          });
+          messages.push({
+            role: 'tool',
+            tool_call_id: call.id,
+            content: JSON.stringify(duplicateResult),
+          });
+          continue;
+        }
+
         const result =
           call.function.name === 'request_human_approval'
             ? await requestHumanApproval(args, options.requestApproval)
             : executeSimulatedTool(call.function.name, args, random);
+
+        if (
+          call.function.name === 'fetch_document' &&
+          result.output.documentId !== args.documentId
+        ) {
+          throw new Error(
+            'Document retrieval integrity error: returned document ID does not match the requested ID.',
+          );
+        }
 
         if (call.function.name === 'request_human_approval') approvalRequested = true;
 
@@ -255,7 +300,7 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
 
     if (!output) throw new Error('Groq returned neither a final answer nor a tool call.');
 
-    const requiresApproval = /\\b(refund|reimburse(?:ment)?|credit)\\b/i.test(options.input);
+    const requiresApproval = /\b(refund|reimburse(?:ment)?|credit)\b/i.test(options.input);
     const hasRetrievedEvidence = messages.some(
       (message) => message.role === 'tool' && message.tool_call_id !== undefined,
     );
@@ -328,6 +373,19 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
   }
 
   throw new Error(`Groq agent reached the ${maxSteps}-step tool-call limit.`);
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+
+  if (isRecord(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
+      .join(',')}}`;
+  }
+
+  return JSON.stringify(value) ?? 'null';
 }
 
 function isCompletionResponse(value: unknown): value is GroqCompletionResponse {

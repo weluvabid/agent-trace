@@ -19,20 +19,55 @@ const argumentSchemas: Readonly<Record<ToolName, z.ZodType>> = {
     .strict(),
 };
 
-const implementations: Readonly<
-  Record<ToolName, (random: SeededRandom) => Readonly<Record<string, unknown>>>
-> = {
-  search_knowledge_base: (random) => ({
-    matches: random.integer(1, 5),
-    documents: ['policy-v3', 'support-guide-v2'],
-  }),
-  fetch_document: () => ({
-    documentId: 'policy-v3',
+const documents = {
+  'policy-v3': {
+    title: 'Annual subscription refund policy',
+    snippet: 'Annual plans may qualify for a prorated refund when cancelled before renewal.',
     content:
-      'Annual plans may qualify for a prorated refund. Orders are currently in transit when carrier handoff is complete.',
-  }),
-  calculate_metric: (random) => ({
-    metric: 'conversion_rate',
+      'Annual plans may qualify for a prorated refund when cancelled before the renewal date. The eligible refund is calculated from the unused portion of the subscription term.',
+  },
+  'support-guide-v2': {
+    title: 'Order and support guide',
+    snippet: 'Orders are considered in transit after carrier handoff is complete.',
+    content:
+      'An order is considered in transit when carrier handoff is complete. Customers should contact support with their order ID when tracking information is unavailable.',
+  },
+} as const;
+
+const implementations: Readonly<
+  Record<ToolName, (args: ToolArguments, random: SeededRandom) => Readonly<Record<string, unknown>>>
+> = {
+  search_knowledge_base: (args) => {
+    const query = String(args.query).toLowerCase();
+    const matches = Object.entries(documents).filter(([id, document]) =>
+      `${id} ${document.title} ${document.snippet} ${document.content}`
+        .toLowerCase()
+        .split(/\W+/)
+        .some((term) => term.length > 3 && query.includes(term)),
+    );
+    const selected = matches.length > 0 ? matches : Object.entries(documents);
+
+    return {
+      matches: selected.length,
+      documents: selected.map(([id, document]) => ({
+        documentId: id,
+        title: document.title,
+        snippet: document.snippet,
+      })),
+    };
+  },
+  fetch_document: (args) => {
+    const documentId = String(args.documentId);
+    const document = documents[documentId as keyof typeof documents];
+
+    if (!document) {
+      return { documentId, error: 'document_not_found' };
+    }
+
+    return { documentId, title: document.title, content: document.content };
+  },
+  calculate_metric: (args, random) => ({
+    metric: args.metric,
     value: Number((random.next() * 12 + 2).toFixed(2)),
     unit: 'percent',
   }),
@@ -66,6 +101,6 @@ export function executeSimulatedTool(
 
   return {
     tool: name,
-    output: { tool: name, ...implementations[name](random) },
+    output: { tool: name, ...implementations[name](parsed.data as ToolArguments, random) },
   };
 }

@@ -39,10 +39,10 @@ pnpm check
 - `src/evaluation/` — versioned evaluation suites and deterministic assertions.
 - `src/comparison/` — structural trace comparison and evaluation regression analysis.
 - `src/app/` — Next.js App Router pages and server boundaries.
-- `src/features/` — feature configuration and presentation-specific models.
+- `src/features/` — feature-specific hooks, presentation components, configuration, and view models.
 - `src/hooks/` — browser lifecycle and React integration for execution data and worker runtime.
 - `src/config/` — stable application intent identifiers and shared UI labels.
-- `src/components/` — shared shadcn/ReUI primitives and feature UI composition.
+- `src/components/` — route-level composition and shared shadcn/ReUI primitives.
 
 ## Local simulation
 

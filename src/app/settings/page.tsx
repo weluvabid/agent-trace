@@ -1,0 +1,234 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { WORKSPACE_CHANNEL } from '@/config/channels';
+import { Database, RotateCcw, ShieldAlert } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { useExecutionStore } from '@/application/executions/execution-store';
+import { deleteWorkspaceDatabase } from '@/persistence/database-config';
+import { listSimulationRecords } from '@/persistence/database';
+import { listWorkspaceRecords } from '@/persistence/workspace';
+
+interface WorkspaceCounts {
+  readonly executions: number;
+  readonly agents: number;
+  readonly versions: number;
+  readonly suites: number;
+  readonly evaluations: number;
+  readonly activeExecutions: number;
+}
+
+const EMPTY_COUNTS: WorkspaceCounts = {
+  executions: 0,
+  agents: 0,
+  versions: 0,
+  suites: 0,
+  evaluations: 0,
+  activeExecutions: 0,
+};
+
+export default function SettingsPage() {
+  const [counts, setCounts] = useState(EMPTY_COUNTS);
+  const [loading, setLoading] = useState(true);
+  const [resetting, setResetting] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const resetStore = useExecutionStore((state) => state.reset);
+
+  useEffect(() => {
+    let active = true;
+
+    Promise.all([
+      listSimulationRecords(),
+      listWorkspaceRecords('agents'),
+      listWorkspaceRecords('agentVersions'),
+      listWorkspaceRecords('evaluationSuites'),
+      listWorkspaceRecords('evaluationResults'),
+    ])
+      .then(([executions, agents, versions, suites, evaluations]) => {
+        if (!active) return;
+
+        setCounts({
+          executions: executions.length,
+          agents: agents.length,
+          versions: versions.length,
+          suites: suites.length,
+          evaluations: evaluations.length,
+          activeExecutions: executions.filter(
+            (record) =>
+              record.execution.status === 'running' ||
+              record.execution.status === 'waiting_approval',
+          ).length,
+        });
+      })
+      .catch((cause: unknown) => {
+        if (active)
+          setError(cause instanceof Error ? cause.message : 'Unable to read workspace data.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleStopAll() {
+    const confirmed = window.confirm(
+      `Stop all ${counts.activeExecutions} active executions across AgentTrace tabs? Running work will be cancelled.`,
+    );
+
+    if (!confirmed) return;
+
+    setStopping(true);
+    setError(null);
+    setNotice('Sending cancellation to active execution workers…');
+
+    try {
+      const channel = new BroadcastChannel(WORKSPACE_CHANNEL);
+
+      channel.postMessage({ type: 'workspace-stop-active-executions' });
+      channel.close();
+
+      const deadline = Date.now() + 15_000;
+      let remaining = counts.activeExecutions;
+
+      do {
+        await new Promise((resolve) => window.setTimeout(resolve, 250));
+        const records = await listSimulationRecords();
+
+        remaining = records.filter(
+          (record) =>
+            record.execution.status === 'running' || record.execution.status === 'waiting_approval',
+        ).length;
+        setCounts((current) => ({ ...current, activeExecutions: remaining }));
+      } while (remaining > 0 && Date.now() < deadline);
+
+      if (remaining > 0) {
+        throw new Error(
+          `${remaining} execution${remaining === 1 ? '' : 's'} did not stop within 15 seconds. Try again before resetting.`,
+        );
+      }
+
+      setNotice('All active executions have stopped. You can now reset the workspace.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to stop active executions.');
+    } finally {
+      setStopping(false);
+    }
+  }
+
+  async function handleReset() {
+    const confirmed = window.confirm(
+      'Delete the entire local AgentTrace workspace? This removes all agents, versions, executions, traces, configurations, evaluation suites, results, checkpoints and request history. This cannot be undone.',
+    );
+
+    if (!confirmed) return;
+
+    setResetting(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      await deleteWorkspaceDatabase(() => {
+        setNotice('Waiting for another AgentTrace tab to release its database connection…');
+      });
+      resetStore();
+      setCounts(EMPTY_COUNTS);
+      setNotice('Local workspace reset successfully. A fresh empty database is ready.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to reset the local workspace.');
+    } finally {
+      setResetting(false);
+    }
+  }
+
+  return (
+    <main className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
+      <header>
+        <p className="text-xs uppercase tracking-widest text-muted-foreground">
+          Workspace / Settings
+        </p>
+        <h1 className="mt-1 text-2xl font-semibold">Settings</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Manage data stored locally by AgentTrace in this browser.
+        </p>
+      </header>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Database className="size-4" /> Local workspace
+          </CardTitle>
+          <CardDescription>IndexedDB · Browser storage · Database version 3</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            {Object.entries(counts).map(([label, value]) => (
+              <div key={label} className="rounded-md border p-3">
+                <p className="text-xs capitalize text-muted-foreground">{label}</p>
+                <p className="mt-1 text-xl font-semibold tabular-nums">{loading ? '—' : value}</p>
+              </div>
+            ))}
+          </div>
+          {counts.activeExecutions > 0 ? (
+            <div className="rounded-md border p-4 space-y-3">
+              <div>
+                <h2 className="text-sm font-semibold">
+                  {counts.activeExecutions} active executions
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  Stop running and approval-waiting executions across open AgentTrace tabs before
+                  resetting.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleStopAll}
+                disabled={loading || stopping || resetting}
+              >
+                {stopping ? 'Stopping executions…' : 'Stop all active executions'}
+              </Button>
+            </div>
+          ) : null}
+          <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4">
+            <div className="flex items-start gap-3">
+              <ShieldAlert className="mt-0.5 size-5 text-destructive" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <h2 className="text-sm font-semibold">Reset local workspace</h2>
+                <p className="text-sm text-muted-foreground">
+                  Permanently deletes all locally stored agents, versions, executions, trace events,
+                  simulation configurations, evaluation suites and results, checkpoints, and request
+                  history. API credentials in .env.local and application files are not affected.
+                </p>
+              </div>
+            </div>
+            <Button
+              className="mt-4"
+              variant="destructive"
+              onClick={handleReset}
+              disabled={loading || resetting || stopping || counts.activeExecutions > 0}
+            >
+              <RotateCcw className="size-4" />
+              {resetting ? 'Resetting workspace…' : 'Reset local workspace'}
+            </Button>
+          </div>
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+          {notice ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {notice}
+            </p>
+          ) : null}
+        </CardContent>
+      </Card>
+    </main>
+  );
+}

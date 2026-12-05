@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, Bot, GitCompareArrows, ShieldCheck } from 'lucide-react';
+import { Activity, Bot, GitCompareArrows, Settings, ShieldCheck } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import {
   Sidebar,
@@ -25,6 +25,7 @@ const navigation = [
   { href: '/agents', label: 'Agents', icon: Bot },
   { href: '/evaluations', label: 'Evaluations', icon: ShieldCheck },
   { href: '/compare', label: 'Comparisons', icon: GitCompareArrows },
+  { href: '/settings', label: 'Settings', icon: Settings },
 ] as const;
 
 function routeLabel(pathname: string): string {
@@ -33,6 +34,8 @@ function routeLabel(pathname: string): string {
   if (pathname.startsWith('/evaluations')) return 'Evaluations';
 
   if (pathname.startsWith('/compare')) return 'Comparisons';
+
+  if (pathname.startsWith('/settings')) return 'Settings';
 
   if (pathname.startsWith('/executions/')) return 'Execution inspector';
 

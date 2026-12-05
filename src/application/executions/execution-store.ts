@@ -8,6 +8,7 @@ interface ExecutionStoreState {
   setRecords: (records: readonly SimulationRecord[]) => void;
   upsertRecord: (record: SimulationRecord) => void;
   setError: (error: string | null) => void;
+  reset: () => void;
 }
 
 /** Shared, ephemeral execution workspace state. IndexedDB remains the durable source of truth. */
@@ -24,4 +25,5 @@ export const useExecutionStore = create<ExecutionStoreState>((set) => ({
       ],
     })),
   setError: (error) => set({ error }),
+  reset: () => set({ records: [], hydrated: false, error: null }),
 }));

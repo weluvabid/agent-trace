@@ -141,3 +141,37 @@ export function getWorkspaceDatabase(): Promise<IDBPDatabase<AgentTraceDatabase>
 
   return databasePromise;
 }
+
+/** Deletes the complete local workspace after all active executions have stopped. */
+export async function deleteWorkspaceDatabase(onBlocked?: () => void): Promise<void> {
+  const database = await getWorkspaceDatabase();
+  const transaction = database.transaction('executions', 'readonly');
+  const executions = await transaction.store.getAll();
+
+  await transaction.done;
+
+  const active = executions.filter(
+    (record) =>
+      record.execution.status === 'running' || record.execution.status === 'waiting_approval',
+  );
+
+  if (active.length > 0) {
+    throw new Error(
+      `Stop or finish ${active.length} active execution${active.length === 1 ? '' : 's'} before resetting the workspace.`,
+    );
+  }
+
+  database.close();
+  databasePromise = undefined;
+
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(WORKSPACE_DATABASE_NAME);
+
+    request.onblocked = () => onBlocked?.();
+    request.onerror = () =>
+      reject(request.error ?? new Error('Unable to delete the local workspace.'));
+    request.onsuccess = () => resolve();
+  });
+
+  await getWorkspaceDatabase();
+}

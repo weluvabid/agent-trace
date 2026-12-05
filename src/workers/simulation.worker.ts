@@ -46,6 +46,12 @@ const coordinator = new SimulationCoordinator({
   createExecutionId: () => `ex_${crypto.randomUUID()}`,
 });
 
+workspaceChannel.addEventListener('message', (event: MessageEvent<{ type?: string }>) => {
+  if (event.data?.type === 'workspace-stop-active-executions') {
+    coordinator.stopAll();
+  }
+});
+
 scope.onmessage = (event: MessageEvent<RuntimeCommand>) => {
   const parsed = runtimeCommandSchema.safeParse(event.data);
 

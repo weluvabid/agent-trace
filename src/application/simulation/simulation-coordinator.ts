@@ -93,6 +93,18 @@ export class SimulationCoordinator {
 
   constructor(private readonly dependencies: SimulationCoordinatorDependencies) {}
 
+  /** Requests cancellation for every execution owned by this worker. */
+  stopAll(): number {
+    const requestIds = new Set(this.activeRequests.keys());
+
+    for (const requestId of requestIds) {
+      this.activeRequests.set(requestId, false);
+      this.abortControllers.get(requestId)?.abort();
+    }
+
+    return requestIds.size;
+  }
+
   handle(command: RuntimeCommand): Promise<void> {
     if (command.type === RUNTIME_INTENTS.simulationStart) {
       return this.startSimulation(command);

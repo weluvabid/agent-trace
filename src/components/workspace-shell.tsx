@@ -174,9 +174,12 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
       >
         <SidebarHeader>
           <div className="flex h-10 items-center gap-3 px-2">
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <Activity className="size-4" />
-            </div>
+            <div
+              role="img"
+              aria-label="AgentTrace"
+              className="size-7 shrink-0 bg-contain bg-center bg-no-repeat"
+              style={{ backgroundImage: 'url(/brand/mark.svg)' }}
+            />
             <span className="truncate text-base font-semibold tracking-tight group-data-[collapsible=icon]:hidden">
               AgentTrace
             </span>

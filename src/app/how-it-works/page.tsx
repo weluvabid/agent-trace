@@ -53,6 +53,17 @@ export default function HowItWorksPage() {
       </header>
 
       <section className="space-y-3">
+        <Card className="gap-3 py-4">
+          <CardHeader className="px-5 pb-0">
+            <CardTitle className="text-sm">Provider availability</CardTitle>
+          </CardHeader>
+          <CardContent className="px-5 text-sm leading-6 text-muted-foreground">
+            Groq-backed runs use a shared model quota, so availability can be limited when that
+            quota is exhausted or the provider is unavailable. The local agent simulator remains
+            available through the dedicated Web Worker, allowing scenarios and trace inspection to
+            continue without a Groq request.
+          </CardContent>
+        </Card>
         {decisions.map(({ icon: Icon, title, body }) => (
           <Card key={title} className="gap-3 py-4">
             <CardHeader className="px-5 pb-0">

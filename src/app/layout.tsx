@@ -6,6 +6,9 @@ import { Toaster } from 'sonner';
 export const metadata: Metadata = {
   title: 'AgentTrace — Agent Observability',
   description: 'Inspect agent executions, evaluate behaviour, and investigate regressions.',
+  icons: {
+    icon: '/brand/favicon.svg',
+  },
 };
 
 export default function RootLayout({

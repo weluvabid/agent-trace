@@ -33,9 +33,10 @@ export function useEvaluationWorkspace(): EvaluationWorkspace {
 
         if (storedSuites.length > 0) {
           const suiteMap = new Map(
-            [...initialEvaluationSuites, ...storedSuites.map((item) => item.suite)].map(
-              (suite) => [`${suite.id}:v${suite.version}`, suite],
-            ),
+            [...initialEvaluationSuites, ...storedSuites.map((item) => item.suite)].map((suite) => [
+              `${suite.id}:v${suite.version}`,
+              suite,
+            ]),
           );
 
           setSuites([...suiteMap.values()]);
@@ -49,9 +50,7 @@ export function useEvaluationWorkspace(): EvaluationWorkspace {
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
-          setError(
-            cause instanceof Error ? cause.message : 'Unable to load the local workspace.',
-          );
+          setError(cause instanceof Error ? cause.message : 'Unable to load the local workspace.');
         }
       });
 

@@ -1,13 +1,5 @@
-import {
-  formatToolName,
-  formatTraceEventType,
-} from '@/lib/observability-labels';
-import type {
-  Assertion,
-  EvaluationResult,
-  ExecutionStatus,
-  TraceEventType,
-} from '@/domain/model';
+import { formatToolName, formatTraceEventType } from '@/lib/observability-labels';
+import type { Assertion, EvaluationResult, ExecutionStatus, TraceEventType } from '@/domain/model';
 import type { ExecutionViewModel } from '@/runtime/contracts';
 
 export type AssertionType = Assertion['type'];
@@ -83,17 +75,14 @@ export function assertionValue(assertion: Assertion): string {
   }
 }
 
-export function getExecutionDuration(
-  scenario: ExecutionViewModel,
-): number | undefined {
+export function getExecutionDuration(scenario: ExecutionViewModel): number | undefined {
   const { completedAt, status } = scenario.execution;
 
   if (!TERMINAL_EXECUTION_STATUSES.has(status) || !completedAt) {
     return undefined;
   }
 
-  const duration =
-    Date.parse(completedAt) - Date.parse(scenario.execution.startedAt);
+  const duration = Date.parse(completedAt) - Date.parse(scenario.execution.startedAt);
 
   return Number.isFinite(duration) && duration >= 0 ? duration : undefined;
 }
@@ -121,21 +110,13 @@ export function evaluationSuiteKey(result: EvaluationResult): string {
   return `${result.suiteId}:v${result.suiteVersion}`;
 }
 
-export function evaluationSuiteLabel(
-  key: string,
-  results: readonly EvaluationResult[],
-): string {
+export function evaluationSuiteLabel(key: string, results: readonly EvaluationResult[]): string {
   const result = results.find((item) => evaluationSuiteKey(item) === key);
 
-  return result
-    ? `${result.suiteSnapshot?.name ?? result.suiteId} · v${result.suiteVersion}`
-    : key;
+  return result ? `${result.suiteSnapshot?.name ?? result.suiteId} · v${result.suiteVersion}` : key;
 }
 
-export function getHistoryPageItems(
-  current: number,
-  total: number,
-): (number | 'ellipsis')[] {
+export function getHistoryPageItems(current: number, total: number): (number | 'ellipsis')[] {
   if (total <= 7) {
     return Array.from({ length: total }, (_, index) => index + 1);
   }

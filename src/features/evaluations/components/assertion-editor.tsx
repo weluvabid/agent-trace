@@ -10,12 +10,7 @@ import {
 } from '@/components/ui/select';
 import { formatAssertionType, formatTraceEventType } from '@/lib/observability-labels';
 import type { Assertion, TraceEventType } from '@/domain/model';
-import {
-  ASSERTION_TYPES,
-  EVENT_TYPES,
-  createAssertion,
-  type AssertionType,
-} from './model';
+import { ASSERTION_TYPES, EVENT_TYPES, createAssertion, type AssertionType } from '../model';
 
 interface AssertionEditorProps {
   readonly assertion: Assertion;
@@ -23,11 +18,7 @@ interface AssertionEditorProps {
   readonly onRemove: () => void;
 }
 
-export function AssertionEditor({
-  assertion,
-  onChange,
-  onRemove,
-}: AssertionEditorProps) {
+export function AssertionEditor({ assertion, onChange, onRemove }: AssertionEditorProps) {
   return (
     <div className="grid gap-2 rounded-md border p-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto] sm:items-center">
       <Select

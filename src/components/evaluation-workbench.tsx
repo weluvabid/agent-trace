@@ -144,8 +144,10 @@ export function EvaluationWorkbench() {
 
   const executionId = records.some((record) => record.execution.id === selectedExecutionId)
     ? selectedExecutionId
-    : ((records.find((record) => TERMINAL_EXECUTION_STATUSES.has(record.execution.status)) ?? records[0])
-        ?.execution.id ?? '');
+    : ((
+        records.find((record) => TERMINAL_EXECUTION_STATUSES.has(record.execution.status)) ??
+        records[0]
+      )?.execution.id ?? '');
   const persistenceError = executionLoadError ?? workspaceLoadError ?? localPersistenceError;
   const suite = suites.find((item) => `${item.id}:v${item.version}` === suiteKey) ?? suites[0];
   const storedRecord = records.find((item) => item.execution.id === executionId);

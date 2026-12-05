@@ -31,9 +31,9 @@ pnpm check
 ## Runtime architecture
 
 - `src/domain/` — execution contracts, state transitions, and approval invariants.
-- `src/application/` — shared client-side application state; Zustand stores hold ephemeral state while IndexedDB remains authoritative.
+- `src/application/` — application workflows and shared client-side state; Zustand stores hold ephemeral state while IndexedDB remains authoritative.
 - `src/runtime/` — seeded random generation, rule-based simulation policy, simulated tools, worker protocol, and population statistics.
-- `src/workers/` — dedicated Web Worker that runs simulations and persists execution updates.
+- `src/workers/` — dedicated Web Worker adapter for runtime messages, scheduling, and cross-tab notifications; simulation orchestration lives in `src/application/simulation/`.
 - `src/persistence/` — IndexedDB workspace, execution repository, request ledger, worker ownership, and recovery.
 - `src/trace-engine/` — trace reconstruction and integrity diagnostics.
 - `src/evaluation/` — versioned evaluation suites and deterministic assertions.

@@ -1,0 +1,411 @@
+import { RUNTIME_INTENTS } from '@/config/intents';
+import { resolveApproval, resumeApprovedExecution } from '../../domain/approval';
+import { transitionExecution } from '../../domain/state-machine';
+import type {
+  RuntimeCommand,
+  RuntimeMessage,
+  SimulationConfig,
+  SimulationRecord,
+} from '../../runtime/contracts';
+import { DEFAULT_SIMULATION_CONFIG, validateSimulationConfig } from '../../runtime/contracts';
+
+type WorkspaceStoreName = 'agents' | 'agentVersions' | 'simulationConfigs';
+
+type WorkspaceMetadataRecord =
+  | {
+      readonly id: 'agent_local_simulation';
+      readonly name: string;
+      readonly description: string;
+    }
+  | {
+      readonly id: 'agent_local_simulation_v1';
+      readonly agentId: string;
+      readonly version: string;
+      readonly configurationHash: string;
+      readonly createdAt: string;
+    }
+  | {
+      readonly id: string;
+      readonly config: SimulationConfig;
+      readonly algorithmVersion: string;
+      readonly createdAt: string;
+    };
+
+interface SimulationExecutionRepository {
+  get(executionId: string): Promise<SimulationRecord | undefined>;
+  insert(record: SimulationRecord, requestId?: string): Promise<void>;
+  update(record: SimulationRecord, requestId?: string): Promise<void>;
+}
+
+interface ClaimedSimulationRequest {
+  readonly executionIds: readonly string[];
+}
+
+export interface SimulationCoordinatorDependencies {
+  readonly claimRequest: (
+    requestId: string,
+  ) => Promise<{ readonly claimed: boolean; readonly existing?: ClaimedSimulationRequest }>;
+  readonly finishRequest: (
+    requestId: string,
+    status: 'completed' | 'failed',
+    error?: string,
+  ) => Promise<void>;
+  readonly repository: SimulationExecutionRepository;
+  readonly withExecutionLock: <T>(executionId: string, task: () => Promise<T>) => Promise<T>;
+  readonly putWorkspaceRecord: (
+    storeName: WorkspaceStoreName,
+    record: WorkspaceMetadataRecord,
+  ) => Promise<void>;
+  readonly simulate: (
+    input: string,
+    config: SimulationConfig,
+    executionIndex: number,
+    executionId?: string,
+  ) => SimulationRecord;
+  readonly send: (message: RuntimeMessage) => void;
+  readonly delay: (milliseconds: number) => Promise<void>;
+  readonly now: () => string;
+  readonly createExecutionId: () => string;
+}
+
+/**
+ * Coordinates simulation requests independently of the Web Worker transport.
+ * Browser-specific messaging, timers, and persistence implementations are
+ * supplied through dependencies at the worker boundary.
+ */
+export class SimulationCoordinator {
+  private readonly activeRequests = new Map<string, boolean>();
+  private readonly executionOwners = new Map<string, string>();
+  private readonly activeRecords = new Map<string, SimulationRecord>();
+
+  constructor(private readonly dependencies: SimulationCoordinatorDependencies) {}
+
+  handle(command: RuntimeCommand): Promise<void> {
+    if (command.type === RUNTIME_INTENTS.simulationStart) {
+      return this.startSimulation(command);
+    }
+
+    if (command.type === RUNTIME_INTENTS.simulationCancel) {
+      this.cancelSimulation(command);
+
+      return Promise.resolve();
+    }
+
+    return this.handleApproval(command);
+  }
+
+  private post(message: RuntimeMessage): void {
+    this.dependencies.send(message);
+  }
+
+  private createRequestError(requestId: string, error: unknown): void {
+    this.post({
+      type: RUNTIME_INTENTS.commandError,
+      requestId,
+      message: error instanceof Error ? error.message : 'Unknown worker error.',
+    });
+  }
+
+  private async persistRecord(record: SimulationRecord, insert: boolean): Promise<void> {
+    const ownerRequestId = this.executionOwners.get(record.execution.id);
+    const persisted: SimulationRecord =
+      record.execution.status === 'running'
+        ? {
+            ...record,
+            workerLease: {
+              requestId: ownerRequestId ?? 'unknown',
+              heartbeatAt: this.dependencies.now(),
+            },
+          }
+        : (() => {
+            const { workerLease: _workerLease, ...terminalRecord } = record;
+
+            return terminalRecord;
+          })();
+
+    if (insert) {
+      await this.dependencies.repository.insert(persisted, ownerRequestId);
+    } else {
+      await this.dependencies.repository.update(persisted, ownerRequestId);
+    }
+
+    if (persisted.execution.status === 'running') {
+      if (ownerRequestId) this.activeRecords.set(ownerRequestId, persisted);
+    } else if (ownerRequestId) {
+      this.activeRecords.delete(ownerRequestId);
+    }
+
+    this.post({ type: RUNTIME_INTENTS.executionUpdated, record: persisted });
+  }
+
+  private async failInterruptedRecord(requestId: string, cause: unknown): Promise<void> {
+    const record = this.activeRecords.get(requestId);
+
+    if (!record || record.execution.status !== 'running') return;
+
+    const completedAt = this.dependencies.now();
+    const event = {
+      id: `${record.execution.id}:worker-error:${requestId}`,
+      executionId: record.execution.id,
+      sequence: record.events.length,
+      timestamp: completedAt,
+      type: 'error' as const,
+      payload: {
+        code: 'WORKER_EXECUTION_FAILED',
+        retryable: true,
+        message:
+          cause instanceof Error ? cause.message : 'The simulation worker failed unexpectedly.',
+      },
+    };
+    const failed: SimulationRecord = {
+      ...record,
+      execution: {
+        ...record.execution,
+        status: transitionExecution(record.execution.status, 'failed'),
+        completedAt,
+      },
+      events: [...record.events, event],
+    };
+
+    await this.persistRecord(failed, false);
+  }
+
+  private async startSimulation(
+    command: Extract<RuntimeCommand, { type: typeof RUNTIME_INTENTS.simulationStart }>,
+  ): Promise<void> {
+    const config = command.config ?? DEFAULT_SIMULATION_CONFIG;
+    const batchSize = 4;
+    const executionIds: string[] = [];
+    let completedCount = 0;
+
+    if (this.activeRequests.has(command.requestId)) return;
+
+    try {
+      const claim = await this.dependencies.claimRequest(command.requestId);
+
+      if (!claim.claimed) {
+        this.post({
+          type: RUNTIME_INTENTS.commandAccepted,
+          requestId: command.requestId,
+          executionId: claim.existing?.executionIds[0],
+        });
+
+        return;
+      }
+
+      this.activeRequests.set(command.requestId, true);
+      validateSimulationConfig(config);
+
+      for (let offset = 0; offset < config.executionCount; offset += batchSize) {
+        if (!this.activeRequests.get(command.requestId)) break;
+
+        const end = Math.min(config.executionCount, offset + batchSize);
+
+        for (let index = offset; index < end; index += 1) {
+          if (!this.activeRequests.get(command.requestId)) break;
+
+          const finalRecord = this.dependencies.simulate(
+            command.input,
+            config,
+            index,
+            this.dependencies.createExecutionId(),
+          );
+
+          let wasCancelled = false;
+
+          await this.dependencies.withExecutionLock(finalRecord.execution.id, async () => {
+            this.executionOwners.set(finalRecord.execution.id, command.requestId);
+            await this.dependencies.putWorkspaceRecord('agents', {
+              id: 'agent_local_simulation',
+              name: 'Local simulation agent',
+              description: 'Rule-based agent policy used by the deterministic browser simulator.',
+            });
+            await this.dependencies.putWorkspaceRecord('agentVersions', {
+              id: 'agent_local_simulation_v1',
+              agentId: 'agent_local_simulation',
+              version: '1.0.0',
+              configurationHash: finalRecord.configHash,
+              createdAt: finalRecord.execution.startedAt,
+            });
+            await this.dependencies.putWorkspaceRecord('simulationConfigs', {
+              id: finalRecord.configHash,
+              config,
+              algorithmVersion: finalRecord.algorithmVersion,
+              createdAt: finalRecord.execution.startedAt,
+            });
+
+            let current: SimulationRecord = {
+              ...finalRecord,
+              execution: {
+                ...finalRecord.execution,
+                status: 'running',
+                completedAt: undefined,
+              },
+              events: [],
+            };
+
+            await this.persistRecord(current, true);
+            executionIds.push(current.execution.id);
+
+            const eventBatchSize = 3;
+
+            for (
+              let eventOffset = 0;
+              eventOffset < finalRecord.events.length;
+              eventOffset += eventBatchSize
+            ) {
+              if (!this.activeRequests.get(command.requestId)) break;
+
+              const batch = finalRecord.events.slice(eventOffset, eventOffset + eventBatchSize);
+              const simulatedDelay = batch.reduce((total, event) => {
+                const duration =
+                  event.durationMs === undefined
+                    ? 16
+                    : Math.max(12, Math.min(180, event.durationMs * 0.08));
+
+                return total + duration;
+              }, 0);
+
+              await this.dependencies.delay(simulatedDelay);
+              current = { ...current, events: [...current.events, ...batch] };
+              await this.persistRecord(current, false);
+            }
+
+            if (!this.activeRequests.get(command.requestId)) {
+              const cancelledAt = this.dependencies.now();
+              const cancellationEvent = {
+                id: `${current.execution.id}:cancelled`,
+                executionId: current.execution.id,
+                sequence: current.events.length,
+                timestamp: cancelledAt,
+                type: 'error' as const,
+                payload: { code: 'SIMULATION_CANCELLED', retryable: false },
+              };
+
+              current = {
+                ...current,
+                execution: {
+                  ...current.execution,
+                  status: transitionExecution(current.execution.status, 'cancelled'),
+                  completedAt: cancelledAt,
+                },
+                events: [...current.events, cancellationEvent],
+              };
+              await this.persistRecord(current, false);
+              completedCount += 1;
+              wasCancelled = true;
+
+              return;
+            }
+
+            current = { ...finalRecord, events: [...finalRecord.events] };
+            await this.persistRecord(current, false);
+            this.executionOwners.delete(current.execution.id);
+            completedCount += 1;
+          });
+
+          if (wasCancelled) break;
+        }
+
+        this.post({
+          type: RUNTIME_INTENTS.simulationProgress,
+          completed: completedCount,
+          total: config.executionCount,
+        });
+        await this.dependencies.delay(0);
+      }
+
+      await this.dependencies.finishRequest(command.requestId, 'completed');
+      this.post({
+        type: RUNTIME_INTENTS.commandAccepted,
+        requestId: command.requestId,
+        executionId: executionIds[0],
+      });
+    } catch (error) {
+      try {
+        await this.failInterruptedRecord(command.requestId, error);
+      } catch (persistenceError) {
+        this.createRequestError(command.requestId, persistenceError);
+      }
+
+      if (this.activeRequests.has(command.requestId)) {
+        try {
+          await this.dependencies.finishRequest(
+            command.requestId,
+            'failed',
+            error instanceof Error ? error.message : 'Unknown simulation failure.',
+          );
+        } catch (persistenceError) {
+          this.createRequestError(command.requestId, persistenceError);
+        }
+      }
+
+      this.createRequestError(command.requestId, error);
+    } finally {
+      this.activeRequests.delete(command.requestId);
+      this.activeRecords.delete(command.requestId);
+
+      for (const [executionId, owner] of this.executionOwners) {
+        if (owner === command.requestId) this.executionOwners.delete(executionId);
+      }
+    }
+  }
+
+  private cancelSimulation(
+    command: Extract<RuntimeCommand, { type: typeof RUNTIME_INTENTS.simulationCancel }>,
+  ): void {
+    const owner = this.executionOwners.get(command.executionId);
+
+    if (!owner) {
+      this.createRequestError(
+        command.requestId,
+        new Error('Execution is no longer active or cannot be cancelled.'),
+      );
+
+      return;
+    }
+
+    this.activeRequests.set(owner, false);
+    this.post({
+      type: RUNTIME_INTENTS.commandAccepted,
+      requestId: command.requestId,
+      executionId: command.executionId,
+    });
+  }
+
+  private async handleApproval(
+    command: Extract<
+      RuntimeCommand,
+      { type: typeof RUNTIME_INTENTS.approvalResolve | typeof RUNTIME_INTENTS.simulationResume }
+    >,
+  ): Promise<void> {
+    try {
+      const record = await this.dependencies.repository.get(command.executionId);
+
+      if (!record) {
+        throw new Error(`Execution "${command.executionId}" was not found.`);
+      }
+
+      const timestamp = this.dependencies.now();
+      const result =
+        command.type === RUNTIME_INTENTS.approvalResolve
+          ? resolveApproval(record.execution, record.events, command.approved, timestamp)
+          : resumeApprovedExecution(record.execution, record.events, timestamp);
+      const next: SimulationRecord = {
+        ...record,
+        execution: result.execution,
+        events: result.events,
+      };
+
+      await this.dependencies.repository.update(next);
+      this.post({ type: RUNTIME_INTENTS.executionUpdated, record: next });
+      this.post({
+        type: RUNTIME_INTENTS.commandAccepted,
+        requestId: command.requestId,
+        executionId: command.executionId,
+      });
+    } catch (error) {
+      this.createRequestError(command.requestId, error);
+    }
+  }
+}

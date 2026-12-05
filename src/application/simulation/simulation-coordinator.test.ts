@@ -1,0 +1,224 @@
+import { describe, expect, it, vi } from 'vitest';
+import { RUNTIME_INTENTS } from '@/config/intents';
+import { DEFAULT_SIMULATION_CONFIG } from '../../runtime/contracts';
+import type {
+  RuntimeCommand,
+  RuntimeMessage,
+  SimulationConfig,
+  SimulationRecord,
+} from '../../runtime/contracts';
+import { SimulationCoordinator } from './simulation-coordinator';
+
+function createRecord(id: string): SimulationRecord {
+  return {
+    execution: {
+      id,
+      agentVersionId: 'agent_local_simulation_v1',
+      status: 'completed',
+      startedAt: '2026-12-05T00:00:00.000Z',
+      completedAt: '2026-12-05T00:00:01.000Z',
+      isSimulated: true,
+    },
+    events: [
+      {
+        id: `${id}:evt:0`,
+        executionId: id,
+        sequence: 0,
+        timestamp: '2026-12-05T00:00:00.000Z',
+        type: 'input',
+        payload: { text: 'test' },
+      },
+      {
+        id: `${id}:evt:1`,
+        executionId: id,
+        sequence: 1,
+        timestamp: '2026-12-05T00:00:01.000Z',
+        type: 'output',
+        payload: { text: 'done' },
+      },
+    ],
+    seed: 42,
+    algorithmVersion: '1.0.0',
+    configHash: 'config-hash',
+  };
+}
+
+function createHarness(options?: {
+  readonly claim?: () => Promise<{
+    readonly claimed: boolean;
+    readonly existing?: { readonly executionIds: readonly string[] };
+  }>;
+  readonly delay?: (milliseconds: number) => Promise<void>;
+}) {
+  const records = new Map<string, SimulationRecord>();
+  const messages: RuntimeMessage[] = [];
+  const finishRequest = vi.fn(async () => undefined);
+  const insert = vi.fn(async (record: SimulationRecord) => {
+    records.set(record.execution.id, record);
+  });
+  const update = vi.fn(async (record: SimulationRecord) => {
+    records.set(record.execution.id, record);
+  });
+  const simulate = vi.fn((_input: string, _config: SimulationConfig, _index: number, id?: string) =>
+    createRecord(id ?? 'execution-generated'),
+  );
+  const coordinator = new SimulationCoordinator({
+    claimRequest:
+      options?.claim ??
+      (async () => ({
+        claimed: true,
+      })),
+    finishRequest,
+    repository: {
+      get: async (id) => records.get(id),
+      insert,
+      update,
+    },
+    withExecutionLock: async <T>(_id: string, task: () => Promise<T>): Promise<T> => task(),
+    putWorkspaceRecord: async () => undefined,
+    simulate,
+    send: (message) => messages.push(message),
+    delay: options?.delay ?? (async () => undefined),
+    now: () => '2026-12-05T00:00:02.000Z',
+    createExecutionId: () => 'execution-1',
+  });
+
+  return { coordinator, records, messages, finishRequest, insert, update, simulate };
+}
+
+function startCommand(
+  overrides: Partial<Extract<RuntimeCommand, { type: 'simulation.start' }>> = {},
+) {
+  return {
+    type: RUNTIME_INTENTS.simulationStart,
+    requestId: 'a1b2c3d4-e5f6-4789-a012-123456789abc',
+    input: 'test input',
+    config: { ...DEFAULT_SIMULATION_CONFIG, executionCount: 1 },
+    ...overrides,
+  } satisfies Extract<RuntimeCommand, { type: 'simulation.start' }>;
+}
+
+describe('SimulationCoordinator', () => {
+  it('persists running checkpoints and the terminal record before accepting a request', async () => {
+    const harness = createHarness();
+
+    await harness.coordinator.handle(startCommand());
+
+    expect(harness.insert).toHaveBeenCalledTimes(1);
+    expect(harness.update).toHaveBeenCalled();
+    expect(harness.records.get('execution-1')?.execution.status).toBe('completed');
+    expect(harness.records.get('execution-1')?.workerLease).toBeUndefined();
+    expect(harness.finishRequest).toHaveBeenCalledWith(
+      'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      'completed',
+    );
+    expect(harness.messages.at(-1)).toMatchObject({
+      type: RUNTIME_INTENTS.commandAccepted,
+      executionId: 'execution-1',
+    });
+  });
+
+  it('does not execute a request that has already been claimed', async () => {
+    const harness = createHarness({
+      claim: async () => ({
+        claimed: false,
+        existing: {
+          id: 'request-existing',
+          status: 'completed',
+          executionIds: ['execution-existing'],
+          createdAt: '2026-12-05T00:00:00.000Z',
+          updatedAt: '2026-12-05T00:00:01.000Z',
+        },
+      }),
+    });
+
+    await harness.coordinator.handle(startCommand());
+
+    expect(harness.simulate).not.toHaveBeenCalled();
+    expect(harness.insert).not.toHaveBeenCalled();
+    expect(harness.messages).toContainEqual({
+      type: RUNTIME_INTENTS.commandAccepted,
+      requestId: 'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      executionId: 'execution-existing',
+    });
+  });
+
+  it('resolves approval and resumes the execution through the same repository boundary', async () => {
+    const harness = createHarness();
+    const pendingRecord = createRecord('execution-approval');
+
+    harness.records.set('execution-approval', {
+      ...pendingRecord,
+      execution: {
+        ...pendingRecord.execution,
+        status: 'waiting_approval',
+        completedAt: undefined,
+      },
+      events: [
+        {
+          id: 'execution-approval:approval-requested',
+          executionId: 'execution-approval',
+          sequence: 0,
+          timestamp: '2026-12-05T00:00:00.000Z',
+          type: 'approval_requested',
+          payload: { approvalId: 'approval-1' },
+        },
+      ],
+    });
+
+    await harness.coordinator.handle({
+      type: RUNTIME_INTENTS.approvalResolve,
+      requestId: 'c1b2c3d4-e5f6-4789-a012-123456789abc',
+      executionId: 'execution-approval',
+      approved: true,
+    });
+
+    expect(harness.records.get('execution-approval')?.execution.status).toBe('running');
+
+    await harness.coordinator.handle({
+      type: RUNTIME_INTENTS.simulationResume,
+      requestId: 'd1b2c3d4-e5f6-4789-a012-123456789abc',
+      executionId: 'execution-approval',
+    });
+
+    expect(harness.records.get('execution-approval')?.execution.status).toBe('completed');
+    expect(harness.records.get('execution-approval')?.events.at(-1)).toMatchObject({
+      type: 'output',
+      payload: { simulated: true },
+    });
+  });
+
+  it('cancels the active execution and persists a cancellation event', async () => {
+    // let coordinator: SimulationCoordinator | undefined;
+    let cancellationSent = false;
+    const harness = createHarness({
+      delay: async () => {
+        if (cancellationSent) return;
+
+        cancellationSent = true;
+        await coordinator?.handle({
+          type: RUNTIME_INTENTS.simulationCancel,
+          requestId: 'b1b2c3d4-e5f6-4789-a012-123456789abc',
+          executionId: 'execution-1',
+        });
+      },
+    });
+    const coordinator: SimulationCoordinator | undefined = harness.coordinator;
+
+    await coordinator.handle(startCommand());
+
+    const record = harness.records.get('execution-1');
+
+    expect(record?.execution.status).toBe('cancelled');
+    expect(record?.events.at(-1)).toMatchObject({
+      type: 'error',
+      payload: { code: 'SIMULATION_CANCELLED', retryable: false },
+    });
+    expect(harness.simulate).toHaveBeenCalledTimes(1);
+    expect(harness.messages).toContainEqual({
+      type: RUNTIME_INTENTS.commandAccepted,
+      requestId: 'b1b2c3d4-e5f6-4789-a012-123456789abc',
+      executionId: 'execution-1',
+    });
+  });
+});

@@ -1,7 +1,14 @@
 'use client';
 
 import type { Dispatch, SetStateAction } from 'react';
+import { ArrowUp, Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupTextarea,
+} from '@/components/ui/input-group';
 import { Input } from '@/components/ui/input';
 import {
   Field,
@@ -13,6 +20,13 @@ import {
 } from '@/components/ui/field';
 import { Slider } from '@/components/ui/slider';
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -21,7 +35,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import type { ExecutionProvider } from '@/domain/model';
-import type { SimulationDraft } from '@/features/executions/config/simulation-presets';
+import {
+  simulationPresets,
+  type SelectedPreset,
+  type SimulationDraft,
+} from '@/features/executions/config/simulation-presets';
 
 interface SimulationSettingsDialogProps {
   readonly open: boolean;
@@ -29,6 +47,8 @@ interface SimulationSettingsDialogProps {
   readonly draft: SimulationDraft;
   readonly onOpenChange: (open: boolean) => void;
   readonly onDraftChange: Dispatch<SetStateAction<SimulationDraft>>;
+  readonly selectedPreset: SelectedPreset;
+  readonly onPresetSelect: (preset: SelectedPreset) => void;
   readonly onApply: () => void;
 }
 
@@ -38,6 +58,8 @@ export function SimulationSettingsDialog({
   draft,
   onOpenChange,
   onDraftChange,
+  selectedPreset,
+  onPresetSelect,
   onApply,
 }: SimulationSettingsDialogProps) {
   const setDraft = onDraftChange;
@@ -47,10 +69,12 @@ export function SimulationSettingsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[92dvh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
         <DialogHeader className="shrink-0 border-b px-6 py-5 sm:px-7">
-          <DialogTitle>{isLocalSimulation ? 'Simulation settings' : 'Groq task'}</DialogTitle>
+          <DialogTitle>
+            {isLocalSimulation ? 'New local agent task' : 'New Groq agent task'}
+          </DialogTitle>
           <DialogDescription>
             {isLocalSimulation
-              ? 'Customise the selected behaviour profile before generating executions.'
+              ? 'Configure a reproducible local simulation before running the task.'
               : 'Edit the task sent to Groq. The model selects tools and the runtime executes local fixtures.'}
           </DialogDescription>
         </DialogHeader>
@@ -65,21 +89,65 @@ export function SimulationSettingsDialog({
             <FieldGroup>
               <Field>
                 <FieldLabel htmlFor="agent-task">Agent task</FieldLabel>
-                <Input
-                  id="agent-task"
-                  value={draft.inputText}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, inputText: event.target.value }))
-                  }
-                  maxLength={12000}
-                  placeholder="Describe the task for the agent"
-                />
-                <FieldDescription>
+                <InputGroup className="flex-col items-stretch rounded-xl bg-muted/20 shadow-sm has-[[data-slot=input-group-control]:focus-visible]:ring-2 has-[[data-slot=input-group-control]:focus-visible]:ring-ring/30">
+                  <InputGroupTextarea
+                    id="agent-task"
+                    value={draft.inputText}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, inputText: event.target.value }))
+                    }
+                    maxLength={12000}
+                    rows={3}
+                    placeholder="Describe what you want the agent to accomplish..."
+                    aria-describedby="agent-task-description"
+                    className="max-h-48 min-h-28 px-4 py-4 text-base md:text-sm"
+                  />
+                  <InputGroupAddon align="block-end" className="justify-between border-t px-3 py-2">
+                    <span className="text-xs text-muted-foreground">
+                      {draft.inputText.length.toLocaleString()} / 12,000
+                    </span>
+                    <InputGroupButton
+                      type="submit"
+                      size="icon-sm"
+                      className="size-10 rounded-full"
+                      aria-label="Apply agent task"
+                      title="Apply agent task"
+                      disabled={!draft.inputText.trim()}
+                    >
+                      <ArrowUp className="size-4" />
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                </InputGroup>
+                <FieldDescription id="agent-task-description">
                   Describe the objective the agent should complete.
                 </FieldDescription>
               </Field>
               {isLocalSimulation ? (
                 <>
+                  <Field className="max-w-sm">
+                    <FieldLabel htmlFor="simulation-preset">Behaviour preset</FieldLabel>
+                    <Select
+                      value={selectedPreset}
+                      onValueChange={(value) => onPresetSelect(value as SelectedPreset)}
+                    >
+                      <SelectTrigger id="simulation-preset">
+                        <SelectValue placeholder="Choose a behaviour preset" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="custom">Custom configuration</SelectItem>
+                        {simulationPresets.map((preset) => (
+                          <SelectItem key={preset.id} value={preset.id}>
+                            {preset.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FieldDescription>
+                      {selectedPreset === 'custom'
+                        ? 'Adjust execution parameters below.'
+                        : simulationPresets.find((preset) => preset.id === selectedPreset)?.description}
+                    </FieldDescription>
+                  </Field>
                   <FieldSet>
                     <FieldLegend>Execution parameters</FieldLegend>
                     <FieldGroup className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
@@ -216,7 +284,8 @@ export function SimulationSettingsDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={!draft.inputText.trim()}>
-              Apply settings
+              <Play className="mr-2 size-4" />
+              {isLocalSimulation ? `Run ${draft.executionCount} runs` : 'Run with Groq'}
             </Button>
           </DialogFooter>
         </form>

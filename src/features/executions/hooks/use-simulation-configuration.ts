@@ -31,12 +31,15 @@ export function useSimulationConfiguration() {
 
     if (!selected) return;
 
-    setConfiguration((current) => ({
+    const apply = (current: SimulationDraft): SimulationDraft => ({
       ...current,
       failureProbability: selected.failureProbability,
       approvalProbability: selected.approvalProbability,
       maxRetries: selected.maxRetries,
-    }));
+    });
+
+    setDraft(apply);
+    setConfiguration(apply);
   };
 
   const openSettings = (): void => {

@@ -1,20 +1,19 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Play } from 'lucide-react';
+import { Bot, ChevronDown, Cpu, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import type { ExecutionProvider } from '@/domain/model';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ExecutionGrid } from '@/components/execution-grid';
 import { ExecutionStatistics } from '@/features/executions/components/execution-statistics';
-import { SimulationPresetControl } from '@/features/executions/components/simulation-preset-control';
 import { SimulationSettingsDialog } from '@/features/executions/components/simulation-settings-dialog';
 import { useSimulationConfiguration } from '@/features/executions/hooks/use-simulation-configuration';
 import { useSimulationRuntime } from '@/hooks/use-simulation-runtime';
@@ -33,7 +32,6 @@ export function ExecutionExplorer() {
     cancelSimulation,
   } = useSimulationRuntime();
   const {
-    configuration,
     draft,
     setDraft,
     selectedPreset,
@@ -51,14 +49,20 @@ export function ExecutionExplorer() {
   );
 
   const runSimulation = (): void => {
-    startSimulation(provider === 'groq' ? 1 : configuration.executionCount, {
+    applySettings();
+    startSimulation(provider === 'groq' ? 1 : draft.executionCount, {
       provider,
-      inputText: configuration.inputText,
-      seed: configuration.seed,
-      failureProbability: configuration.failureProbability,
-      approvalProbability: configuration.approvalProbability,
-      maxRetries: configuration.maxRetries,
+      inputText: draft.inputText,
+      seed: draft.seed,
+      failureProbability: draft.failureProbability,
+      approvalProbability: draft.approvalProbability,
+      maxRetries: draft.maxRetries,
     });
+  };
+
+  const openNewTask = (nextProvider: ExecutionProvider): void => {
+    setProvider(nextProvider);
+    openSettings();
   };
 
   return (
@@ -90,48 +94,43 @@ export function ExecutionExplorer() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Select
-                value={provider}
-                onValueChange={(value) => setProvider(value as ExecutionProvider)}
-                disabled={busy}
-              >
-                <SelectTrigger aria-label="Execution provider" className="w-[190px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="local_simulation">Local simulation</SelectItem>
-                  <SelectItem value="groq">Groq inference</SelectItem>
-                </SelectContent>
-              </Select>
               {busy && activeExecutionId ? (
                 <Button variant="outline" onClick={cancelSimulation}>
                   Cancel current
                 </Button>
               ) : null}
-              <Button
-                onClick={runSimulation}
-                disabled={busy || !hydrated || !configuration.inputText.trim()}
-              >
-                <Play className="mr-2 size-4" />
-                {provider === 'groq' ? 'Run with Groq' : `Run ${configuration.executionCount} runs`}
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button disabled={busy || !hydrated}>
+                    <Plus className="mr-2 size-4" />
+                    New Agent Task
+                    <ChevronDown className="ml-2 size-4 opacity-70" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuItem onSelect={() => openNewTask('local_simulation')}>
+                    <Cpu className="mr-2 size-4" />
+                    Local
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => openNewTask('groq')}>
+                    <Bot className="mr-2 size-4" />
+                    Groq
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </section>
 
-          <SimulationPresetControl
-            selectedPreset={selectedPreset}
-            disabled={busy}
-            presetsDisabled={provider === 'groq'}
-            onSelect={applyPreset}
-            onOpenSettings={openSettings}
-          />
           <SimulationSettingsDialog
             open={settingsOpen}
             provider={provider}
             onOpenChange={setSettingsOpen}
             draft={draft}
             onDraftChange={setDraft}
-            onApply={applySettings}
+            selectedPreset={selectedPreset}
+            onPresetSelect={applyPreset}
+            onApply={runSimulation}
           />
 
           <ExecutionStatistics statistics={statistics} />

@@ -14,7 +14,7 @@ function createRecord(id: string): SimulationRecord {
   return {
     execution: {
       id,
-      agentVersionId: 'agent_local_simulation_v1',
+      agentVersionId: 'agent_local_simulation_v1_1',
       status: 'completed',
       startedAt: '2026-12-05T00:00:00.000Z',
       completedAt: '2026-12-05T00:00:01.000Z',
@@ -39,7 +39,7 @@ function createRecord(id: string): SimulationRecord {
       },
     ],
     seed: 42,
-    algorithmVersion: '1.0.0',
+    algorithmVersion: '1.1.0',
     configHash: 'config-hash',
   };
 }
@@ -51,6 +51,7 @@ function createHarness(options?: {
   }>;
   readonly delay?: (milliseconds: number) => Promise<void>;
   readonly simulateGroq?: SimulationCoordinatorDependencies['simulateGroq'];
+  readonly heartbeatExecution?: SimulationCoordinatorDependencies['heartbeatExecution'];
 }) {
   const records = new Map<string, SimulationRecord>();
   const messages: RuntimeMessage[] = [];
@@ -76,6 +77,7 @@ function createHarness(options?: {
       insert,
       update,
     },
+    heartbeatExecution: options?.heartbeatExecution,
     withExecutionLock: async <T>(_id: string, task: () => Promise<T>): Promise<T> => task(),
     putWorkspaceRecord: async () => undefined,
     simulate,
@@ -193,6 +195,196 @@ describe('SimulationCoordinator', () => {
     );
   });
 
+  it('continues the original Groq run after approval is resolved by the inspector', async () => {
+    const simulateGroq: NonNullable<SimulationCoordinatorDependencies['simulateGroq']> = async (
+      _input,
+      _config,
+      _executionId,
+      _signal,
+      _onEvent,
+      requestApproval,
+    ) => {
+      const approved = await requestApproval({
+        reason: 'Refund request requires review.',
+        requestedAction: 'Issue a refund of ₹4,500.',
+      });
+
+      expect(approved).toBe(true);
+
+      return {
+        model: 'test-model',
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+        toolCalls: 1,
+        steps: 2,
+      };
+    };
+    const harness = createHarness({ simulateGroq });
+    const run = harness.coordinator.handle(startCommand({ provider: 'groq' }));
+
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (harness.records.get('execution-1')?.execution.status === 'waiting_approval') break;
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    expect(harness.records.get('execution-1')?.execution.status).toBe('waiting_approval');
+    expect(harness.records.get('execution-1')?.events.at(-1)).toMatchObject({
+      type: 'approval_requested',
+      payload: {
+        reason: 'Refund request requires review.',
+        requestedAction: 'Issue a refund of ₹4,500.',
+        provider: 'groq',
+      },
+    });
+
+    await harness.coordinator.handle({
+      type: RUNTIME_INTENTS.approvalResolve,
+      requestId: 'c1b2c3d4-e5f6-4789-a012-123456789abc',
+      executionId: 'execution-1',
+      approved: true,
+    });
+    await run;
+
+    const record = harness.records.get('execution-1');
+
+    expect(record?.execution.status).toBe('completed');
+    expect(record?.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'approval_requested' }),
+        expect.objectContaining({
+          type: 'approval_resolved',
+          payload: { approved: true, decision: 'approved' },
+        }),
+      ]),
+    );
+  });
+
+  it('cancels a Groq execution while it is waiting for human approval', async () => {
+    const simulateGroq: NonNullable<SimulationCoordinatorDependencies['simulateGroq']> = async (
+      _input,
+      _config,
+      _executionId,
+      _signal,
+      _onEvent,
+      requestApproval,
+    ) => {
+      await requestApproval({
+        reason: 'Refund request requires review.',
+        requestedAction: 'Issue a refund of ₹4,500.',
+      });
+
+      return {
+        model: 'test-model',
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+        toolCalls: 1,
+        steps: 2,
+      };
+    };
+    const harness = createHarness({ simulateGroq });
+    const run = harness.coordinator.handle(startCommand({ provider: 'groq' }));
+
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (harness.records.get('execution-1')?.execution.status === 'waiting_approval') break;
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    await harness.coordinator.handle({
+      type: RUNTIME_INTENTS.simulationCancel,
+      requestId: 'b1b2c3d4-e5f6-4789-a012-123456789abc',
+      executionId: 'execution-1',
+    });
+    await run;
+
+    const record = harness.records.get('execution-1');
+
+    expect(record?.execution.status).toBe('cancelled');
+    expect(record?.events.some((event) => event.type === 'approval_requested')).toBe(true);
+    expect(record?.events.at(-1)).toMatchObject({
+      type: 'error',
+      payload: { code: 'SIMULATION_CANCELLED', retryable: false },
+    });
+  });
+
+  it('records a rejected Groq approval and cancels the execution', async () => {
+    const simulateGroq: NonNullable<SimulationCoordinatorDependencies['simulateGroq']> = async (
+      _input,
+      _config,
+      _executionId,
+      _signal,
+      _onEvent,
+      requestApproval,
+    ) => {
+      await requestApproval({
+        reason: 'Refund request requires review.',
+        requestedAction: 'Issue a refund of ₹4,500.',
+      });
+
+      return {
+        model: 'test-model',
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+        toolCalls: 1,
+        steps: 2,
+      };
+    };
+    const harness = createHarness({ simulateGroq });
+    const run = harness.coordinator.handle(startCommand({ provider: 'groq' }));
+
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (harness.records.get('execution-1')?.execution.status === 'waiting_approval') break;
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    await harness.coordinator.handle({
+      type: RUNTIME_INTENTS.approvalResolve,
+      requestId: 'c1b2c3d4-e5f6-4789-a012-123456789abc',
+      executionId: 'execution-1',
+      approved: false,
+    });
+    await run;
+
+    const record = harness.records.get('execution-1');
+
+    expect(record?.execution.status).toBe('cancelled');
+    expect(record?.events.at(-1)).toMatchObject({
+      type: 'approval_resolved',
+      payload: { approved: false, decision: 'rejected' },
+    });
+    expect(record?.events.some((event) => event.type === 'output')).toBe(false);
+  });
+
+  it('refreshes the worker lease while a Groq provider request remains in flight', async () => {
+    vi.useFakeTimers();
+
+    try {
+      const heartbeatExecution = vi.fn(async () => true);
+      const simulateGroq: NonNullable<
+        SimulationCoordinatorDependencies['simulateGroq']
+      > = async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+
+        return {
+          model: 'test-model',
+          usage: { promptTokens: 20, completionTokens: 10, totalTokens: 30 },
+          toolCalls: 0,
+          steps: 1,
+        };
+      };
+      const harness = createHarness({ simulateGroq, heartbeatExecution });
+
+      await harness.coordinator.handle(startCommand({ provider: 'groq' }));
+
+      expect(heartbeatExecution).toHaveBeenCalledWith(
+        'execution-1',
+        'a1b2c3d4-e5f6-4789-a012-123456789abc',
+        '2026-12-05T00:00:02.000Z',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('aborts an in-flight Groq request and persists a cancelled execution', async () => {
     const simulateGroq: NonNullable<SimulationCoordinatorDependencies['simulateGroq']> = async (
       _input,
@@ -241,6 +433,25 @@ describe('SimulationCoordinator', () => {
       'a1b2c3d4-e5f6-4789-a012-123456789abc',
       'failed',
       'Execution cancelled.',
+    );
+    expect(harness.messages).toContainEqual(
+      expect.objectContaining({
+        type: RUNTIME_INTENTS.commandAccepted,
+        requestId: 'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      }),
+    );
+    expect(
+      harness.messages.findIndex(
+        (message) =>
+          message.type === RUNTIME_INTENTS.executionUpdated &&
+          message.record.execution.status === 'cancelled',
+      ),
+    ).toBeLessThan(
+      harness.messages.findIndex(
+        (message) =>
+          message.type === RUNTIME_INTENTS.commandAccepted &&
+          message.requestId === 'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      ),
     );
   });
 
@@ -365,10 +576,28 @@ describe('SimulationCoordinator', () => {
     });
     expect(harness.simulate).toHaveBeenCalledTimes(1);
     expect(harness.messages).toContainEqual({
-      type: RUNTIME_INTENTS.commandAccepted,
+      type: RUNTIME_INTENTS.cancelRequested,
       requestId: 'b1b2c3d4-e5f6-4789-a012-123456789abc',
       executionId: 'execution-1',
     });
+    expect(harness.messages).toContainEqual({
+      type: RUNTIME_INTENTS.commandAccepted,
+      requestId: 'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      executionId: 'execution-1',
+    });
+    expect(
+      harness.messages.findIndex(
+        (message) =>
+          message.type === RUNTIME_INTENTS.executionUpdated &&
+          message.record.execution.status === 'cancelled',
+      ),
+    ).toBeLessThan(
+      harness.messages.findIndex(
+        (message) =>
+          message.type === RUNTIME_INTENTS.commandAccepted &&
+          message.requestId === 'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      ),
+    );
   });
 
   it('marks the request failed and preserves a failure event after a checkpoint write fails', async () => {

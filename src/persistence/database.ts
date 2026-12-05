@@ -186,6 +186,35 @@ export async function getSimulationRecord(
   return withTransaction(transaction, () => transaction.store.get(executionId));
 }
 
+export async function heartbeatSimulationExecution(
+  executionId: string,
+  requestId: string,
+  heartbeatAt: string,
+): Promise<boolean> {
+  const database = await getWorkspaceDatabase();
+  const transaction = database.transaction(EXECUTIONS, 'readwrite', { durability: 'strict' });
+
+  return withTransaction(transaction, async () => {
+    const store = transaction.objectStore(EXECUTIONS);
+    const current = await store.get(executionId);
+
+    if (
+      !current ||
+      current.execution.status !== 'running' ||
+      current.workerLease?.requestId !== requestId
+    ) {
+      return false;
+    }
+
+    await store.put({
+      ...current,
+      workerLease: { requestId, heartbeatAt },
+    });
+
+    return true;
+  });
+}
+
 export async function updateSimulationRecord(
   record: SimulationRecord,
   requestId?: string,

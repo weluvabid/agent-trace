@@ -2,7 +2,7 @@
 
 AgentTrace is a browser-based agent execution workbench for exploring execution traces, evaluating behaviour, and comparing agent versions.
 
-The local runtime generates reproducible executions in a dedicated Web Worker. Execution records and trace events are persisted incrementally in IndexedDB and can be inspected through the workspace.
+The local runtime generates reproducible executions in a dedicated Web Worker. Execution records and trace events are persisted incrementally in IndexedDB and can be inspected through the workspace. See [the architecture guide](docs/architecture.md) for the runtime, persistence, coordination, trace, evaluation, and comparison design.
 
 ## Requirements
 
@@ -50,7 +50,7 @@ The local runtime uses a seeded PRNG and a rule-based decision policy to generat
 
 The same seed, configuration, and execution index reproduce the same logical event sequence. Wall-clock timestamps and generated execution identifiers are observational metadata and can differ between runs. Generated execution records are tagged as simulated.
 
-The simulator includes local tools for knowledge-base search, document retrieval, and metric calculation. It records planning, tool calls and results, retries, approval events, and final outcomes.
+The simulator includes local tools for knowledge-base search, document retrieval, and metric calculation. Metric calculations aggregate the canonical weekly scenario dataset shared by both runtimes. The simulator records planning, tool calls and results, retries, approval events, and final outcomes.
 
 ## Persistence and recovery
 
@@ -62,7 +62,7 @@ When a worker exits unexpectedly, known running executions are finalised as fail
 
 Approval resolution and resume operations run through the worker and update the persisted execution record used by the explorer and inspector.
 
-Clearing site data removes the local workspace. Data is not synchronized between browsers or devices.
+The workspace is persisted in the current browser profile. Clearing site data removes the local workspace.
 
 ## Simulation configuration
 
@@ -75,7 +75,7 @@ Population statistics include completion and failure rates, mean, median, and P9
 The execution explorer supports two runtimes:
 
 - **Local simulation** uses the seeded, rule-based policy and is reproducible.
-- **Groq inference** uses the configured Groq chat model to select tools and produce a final response. Tool calls execute against the existing local fixture tools; they do not access external business systems.
+- **Groq inference** uses the configured Groq chat model to select tools and produce a final response. Read-only and computational tool calls execute against the shared local fixture registry. For consequential actions, `request_human_approval` pauses the owning worker and persists a pending approval in IndexedDB. Approving resumes the same Groq conversation; rejecting records the decision and cancels the execution.
 
 Copy `.env.example` to `.env.local` and configure the server-only credentials:
 
@@ -84,4 +84,4 @@ GROQ_API_KEY=your-groq-api-key
 GROQ_MODEL=your-groq-model-id
 ```
 
-Restart the Next.js development server after changing environment variables. The API key is read only by `src/app/api/runtime/provider/route.ts`; it is never sent to the browser or Web Worker. Groq runs one execution per request. Model output is not seed-reproducible; the runtime records model-selected tool calls, fixture results, model identity, token usage, and the final output in the persisted trace.
+Restart the Next.js development server after changing environment variables. The provider route reads the API key server-side. Groq runs one execution per request. The runtime records model-selected tool calls, fixture results, approval handoffs and decisions, model identity, token usage, and the final output in the persisted trace.

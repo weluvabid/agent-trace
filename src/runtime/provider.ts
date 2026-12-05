@@ -38,11 +38,20 @@ export class LocalSimulationDecisionProvider implements DecisionProvider {
       (tool) => !request.completedTools.includes(tool),
     );
 
-    if (normalized.includes('metric') && remaining.includes('calculate_metric')) {
+    const metricRequested =
+      normalized.includes('metric') ||
+      normalized.includes('conversion rate') ||
+      normalized.includes('account eligibility');
+
+    if (metricRequested && remaining.includes('calculate_metric')) {
       return {
         type: 'tool_call',
         tool: 'calculate_metric',
-        arguments: { metric: 'conversion_rate' },
+        arguments: {
+          metric: normalized.includes('account eligibility')
+            ? 'account_eligibility'
+            : 'conversion_rate',
+        },
       };
     }
 

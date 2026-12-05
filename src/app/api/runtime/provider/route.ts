@@ -71,8 +71,26 @@ const groqTools = [
   {
     type: 'function',
     function: {
+      name: 'request_human_approval',
+      description:
+        'Pause the current task and request a human decision before a consequential state-changing action, such as issuing a refund or credit. This tool does not perform the action; it records the approval decision and then returns control to the agent.',
+      parameters: {
+        type: 'object',
+        properties: {
+          reason: { type: 'string', minLength: 1, maxLength: 500 },
+          requestedAction: { type: 'string', minLength: 1, maxLength: 500 },
+        },
+        required: ['reason', 'requestedAction'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'calculate_metric',
-      description: 'Calculate a metric using the local sample-data fixture.',
+      description:
+        'Calculate conversion rate or account eligibility from the canonical AgentTrace scenario dataset. Returns the aggregated numerator, denominator, sample count and period.',
       parameters: {
         type: 'object',
         properties: {
@@ -140,7 +158,7 @@ export async function POST(request: Request) {
         tool_choice: 'auto',
         parallel_tool_calls: false,
         temperature: 0.2,
-        max_completion_tokens: 1_000,
+        max_completion_tokens: 2_500,
       }),
       cache: 'no-store',
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),

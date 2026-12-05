@@ -37,6 +37,28 @@ const EMPTY_COUNTS: WorkspaceCounts = {
   activeExecutions: 0,
 };
 
+async function loadWorkspaceCounts(): Promise<WorkspaceCounts> {
+  const [executions, agents, versions, suites, evaluations] = await Promise.all([
+    listSimulationRecords(),
+    listWorkspaceRecords('agents'),
+    listWorkspaceRecords('agentVersions'),
+    listWorkspaceRecords('evaluationSuites'),
+    listWorkspaceRecords('evaluationResults'),
+  ]);
+
+  return {
+    executions: executions.length,
+    agents: agents.length,
+    versions: versions.length,
+    suites: suites.length,
+    evaluations: evaluations.length,
+    activeExecutions: executions.filter(
+      (record) =>
+        record.execution.status === 'running' || record.execution.status === 'waiting_approval',
+    ).length,
+  };
+}
+
 export default function SettingsPage() {
   const [counts, setCounts] = useState(EMPTY_COUNTS);
   const [loading, setLoading] = useState(true);
@@ -50,40 +72,53 @@ export default function SettingsPage() {
 
   useEffect(() => {
     let active = true;
+    let initialLoad = true;
+    let refreshSequence = 0;
+    const channel = new BroadcastChannel(WORKSPACE_CHANNEL);
 
-    Promise.all([
-      listSimulationRecords(),
-      listWorkspaceRecords('agents'),
-      listWorkspaceRecords('agentVersions'),
-      listWorkspaceRecords('evaluationSuites'),
-      listWorkspaceRecords('evaluationResults'),
-    ])
-      .then(([executions, agents, versions, suites, evaluations]) => {
-        if (!active) return;
+    const refreshCounts = async (): Promise<void> => {
+      const sequence = ++refreshSequence;
 
-        setCounts({
-          executions: executions.length,
-          agents: agents.length,
-          versions: versions.length,
-          suites: suites.length,
-          evaluations: evaluations.length,
-          activeExecutions: executions.filter(
-            (record) =>
-              record.execution.status === 'running' ||
-              record.execution.status === 'waiting_approval',
-          ).length,
-        });
-      })
-      .catch((cause: unknown) => {
-        if (active)
+      try {
+        const next = await loadWorkspaceCounts();
+
+        if (active && sequence === refreshSequence) {
+          setCounts(next);
+          setError(null);
+        }
+      } catch (cause) {
+        if (active && sequence === refreshSequence) {
           setError(cause instanceof Error ? cause.message : 'Unable to read workspace data.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+        }
+      } finally {
+        if (active && initialLoad && sequence === refreshSequence) {
+          initialLoad = false;
+          setLoading(false);
+        }
+      }
+    };
+
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'visible') {
+        void refreshCounts().catch(() => undefined);
+      }
+    };
+
+    channel.addEventListener('message', () => {
+      void refreshCounts().catch(() => undefined);
+    });
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    const refreshInterval = window.setInterval(() => {
+      void refreshCounts().catch(() => undefined);
+    }, 15_000);
+
+    void refreshCounts().catch(() => undefined);
 
     return () => {
       active = false;
+      channel.close();
+      window.clearInterval(refreshInterval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 

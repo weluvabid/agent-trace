@@ -6,10 +6,10 @@ import type { ToolName } from './tools';
 import { DEFAULT_SIMULATION_CONFIG, validateSimulationConfig } from './contracts';
 import type { SimulationConfig, SimulationRecord } from './contracts';
 
-export const SIMULATION_ALGORITHM_VERSION = '1.0.0';
+export const SIMULATION_ALGORITHM_VERSION = '1.1.0';
 
 function hashConfig(config: SimulationConfig): string {
-  const input = JSON.stringify(config);
+  const input = JSON.stringify({ algorithmVersion: SIMULATION_ALGORITHM_VERSION, config });
   let hash = 2166136261;
 
   for (let index = 0; index < input.length; index += 1) {
@@ -97,6 +97,7 @@ export function simulateExecution(
   let recoveredFailures = 0;
   let completedToolCalls = 0;
   const evidence: string[] = [];
+  let metricSummary: string | undefined;
 
   for (const action of selectedActions) {
     const { tool } = action;
@@ -149,9 +150,20 @@ export function simulateExecution(
         }
 
         if ('value' in result.output && typeof result.output.value === 'number') {
-          evidence.push(
-            `${String(result.output.metric)}: ${result.output.value} ${String(result.output.unit)}`,
-          );
+          const metricLabel =
+            result.output.metric === 'account_eligibility'
+              ? 'account eligibility rate'
+              : 'conversion rate';
+          const numerator = Number(result.output.numerator);
+          const denominator = Number(result.output.denominator);
+          const sampleSize = Number(result.output.sampleSize);
+          const periodStart = String(result.output.periodStart);
+          const periodEnd = String(result.output.periodEnd);
+
+          metricSummary =
+            `${metricLabel} is ${result.output.value}% (${numerator}/${denominator}) ` +
+            `across ${sampleSize} weekly observations from ${periodStart} to ${periodEnd}`;
+          evidence.push(metricSummary);
         }
       }
 
@@ -181,10 +193,10 @@ export function simulateExecution(
       evidence,
       retryRecoveries: recoveredFailures,
     });
-    const output = input.toLowerCase().includes('order')
-      ? 'The order is in transit. The latest carrier handoff confirms movement through the delivery network.'
-      : input.toLowerCase().includes('metric')
-        ? 'The simulated conversion metric was calculated from the supplied sample data.'
+    const output = metricSummary
+      ? `The ${metricSummary}.`
+      : input.toLowerCase().includes('order')
+        ? 'The order is in transit. The latest carrier handoff confirms movement through the delivery network.'
         : 'The retrieved policy indicates that annual plans may qualify for a prorated refund, subject to the published eligibility conditions.';
 
     append('output', {
@@ -201,7 +213,7 @@ export function simulateExecution(
     status === 'waiting_approval' ? undefined : new Date(logicalTime).toISOString();
   const execution: Execution = {
     id: executionId,
-    agentVersionId: 'agent_local_simulation_v1',
+    agentVersionId: 'agent_local_simulation_v1_1',
     status,
     startedAt: new Date(startedAtMs).toISOString(),
     ...(completedAt ? { completedAt } : {}),

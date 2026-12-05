@@ -31,6 +31,7 @@ export function useSimulationRuntime() {
   const bootstrapStarted = useRef(false);
   const activeExecutionRef = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cancelPending, setCancelPending] = useState(false);
   const [activeExecutionId, setActiveExecutionId] = useState<string | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
 
@@ -40,6 +41,7 @@ export function useSimulationRuntime() {
     if (!worker) return;
 
     setBusy(true);
+    setCancelPending(false);
     setRuntimeError(null);
     worker.send({
       type: RUNTIME_INTENTS.simulationStart,
@@ -67,14 +69,15 @@ export function useSimulationRuntime() {
     const executionId = activeExecutionRef.current;
     const worker = workerRef.current;
 
-    if (!executionId || !worker) return;
+    if (!executionId || !worker || cancelPending) return;
 
+    setCancelPending(true);
     worker.send({
       type: RUNTIME_INTENTS.simulationCancel,
       requestId: crypto.randomUUID(),
       executionId,
     });
-  }, []);
+  }, [cancelPending]);
 
   useEffect(() => {
     const worker = new SimulationWorkerClient();
@@ -91,9 +94,13 @@ export function useSimulationRuntime() {
         } else if (activeExecutionRef.current === message.record.execution.id) {
           activeExecutionRef.current = null;
           setActiveExecutionId(null);
+          setCancelPending(false);
         }
+      } else if (message.type === RUNTIME_INTENTS.cancelRequested) {
+        setCancelPending(true);
       } else if (message.type === RUNTIME_INTENTS.commandAccepted) {
         setBusy(false);
+        setCancelPending(false);
         void refresh().catch((cause: unknown) => {
           setRuntimeError(
             cause instanceof Error ? cause.message : WORKSPACE_LABELS.refreshExecutionsError,
@@ -104,6 +111,7 @@ export function useSimulationRuntime() {
         message.type === RUNTIME_INTENTS.runtimeError
       ) {
         setBusy(false);
+        setCancelPending(false);
         setRuntimeError(message.message);
       }
     });
@@ -132,5 +140,6 @@ export function useSimulationRuntime() {
     hydrated,
     startSimulation,
     cancelSimulation,
+    cancelPending,
   };
 }

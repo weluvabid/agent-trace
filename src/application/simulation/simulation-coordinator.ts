@@ -54,6 +54,11 @@ export interface SimulationCoordinatorDependencies {
     error?: string,
   ) => Promise<void>;
   readonly repository: SimulationExecutionRepository;
+  readonly heartbeatExecution?: (
+    executionId: string,
+    requestId: string,
+    heartbeatAt: string,
+  ) => Promise<boolean>;
   readonly withExecutionLock: <T>(executionId: string, task: () => Promise<T>) => Promise<T>;
   readonly putWorkspaceRecord: (
     storeName: WorkspaceStoreName,
@@ -71,6 +76,7 @@ export interface SimulationCoordinatorDependencies {
     executionId: string,
     signal: AbortSignal,
     onEvent: (event: TraceEvent) => Promise<void>,
+    requestApproval: (details: { reason: string; requestedAction: string }) => Promise<boolean>,
   ) => Promise<GroqAgentResult>;
   readonly send: (message: RuntimeMessage) => void;
   readonly delay: (milliseconds: number) => Promise<void>;
@@ -88,6 +94,7 @@ export class SimulationCoordinator {
   private readonly executionOwners = new Map<string, string>();
   private readonly activeRecords = new Map<string, SimulationRecord>();
   private readonly abortControllers = new Map<string, AbortController>();
+  private readonly pendingGroqApprovals = new Map<string, (approved: boolean) => void>();
 
   constructor(private readonly dependencies: SimulationCoordinatorDependencies) {}
 
@@ -307,25 +314,114 @@ export class SimulationCoordinator {
     });
     await this.persistRecord(current, true);
 
-    const result = await this.dependencies.simulateGroq(
-      command.input,
-      config,
-      executionId,
-      controller.signal,
-      async (event) => {
-        if (controller.signal.aborted || !this.activeRequests.get(command.requestId)) {
-          throw new DOMException('Execution cancelled.', 'AbortError');
-        }
+    const heartbeatTimer = setInterval(() => {
+      const heartbeat = this.dependencies.heartbeatExecution;
 
-        const persistedEvent: TraceEvent = {
-          ...event,
-          sequence: current.events.length,
-        };
+      if (heartbeat) {
+        void heartbeat(executionId, command.requestId, this.dependencies.now()).catch(
+          () => undefined,
+        );
+      }
+    }, 15_000);
 
-        current = { ...current, events: [...current.events, persistedEvent] };
-        await this.persistRecord(current, false);
-      },
-    );
+    let result: GroqAgentResult;
+
+    try {
+      result = await this.dependencies.simulateGroq(
+        command.input,
+        config,
+        executionId,
+        controller.signal,
+        async (event) => {
+          if (controller.signal.aborted || !this.activeRequests.get(command.requestId)) {
+            throw new DOMException('Execution cancelled.', 'AbortError');
+          }
+
+          const persistedEvent: TraceEvent = {
+            ...event,
+            sequence: current.events.length,
+          };
+
+          current = { ...current, events: [...current.events, persistedEvent] };
+          await this.persistRecord(current, false);
+        },
+        async (details) => {
+          if (controller.signal.aborted || !this.activeRequests.get(command.requestId)) {
+            throw new DOMException('Execution cancelled.', 'AbortError');
+          }
+
+          const requestedAt = this.dependencies.now();
+          const requestEvent: TraceEvent = {
+            id: `${executionId}:approval-requested:${current.events.length}`,
+            executionId,
+            sequence: current.events.length,
+            timestamp: requestedAt,
+            type: 'approval_requested',
+            payload: { ...details, provider: 'groq' },
+          };
+
+          current = {
+            ...current,
+            execution: {
+              ...current.execution,
+              status: transitionExecution(current.execution.status, 'waiting_approval'),
+            },
+            events: [...current.events, requestEvent],
+          };
+          await this.persistRecord(current, false);
+
+          const approved = await new Promise<boolean>((resolve) => {
+            const settle = (decision: boolean): void => {
+              controller.signal.removeEventListener('abort', onAbort);
+              resolve(decision);
+            };
+            const onAbort = (): void => settle(false);
+
+            this.pendingGroqApprovals.set(executionId, settle);
+            controller.signal.addEventListener('abort', onAbort, { once: true });
+
+            if (controller.signal.aborted) settle(false);
+          });
+
+          this.pendingGroqApprovals.delete(executionId);
+
+          if (controller.signal.aborted || !this.activeRequests.get(command.requestId)) {
+            throw new DOMException('Execution cancelled.', 'AbortError');
+          }
+
+          const resolvedAt = this.dependencies.now();
+          const resolution: TraceEvent = {
+            id: `${executionId}:approval-resolved:${current.events.length}`,
+            executionId,
+            sequence: current.events.length,
+            timestamp: resolvedAt,
+            type: 'approval_resolved',
+            parentEventId: requestEvent.id,
+            payload: { approved, decision: approved ? 'approved' : 'rejected' },
+          };
+
+          current = {
+            ...current,
+            execution: {
+              ...current.execution,
+              status: transitionExecution(
+                current.execution.status,
+                approved ? 'running' : 'cancelled',
+              ),
+              ...(approved ? {} : { completedAt: resolvedAt }),
+            },
+            events: [...current.events, resolution],
+          };
+          await this.persistRecord(current, false);
+
+          if (!approved) throw new Error('Human approval was rejected.');
+
+          return true;
+        },
+      );
+    } finally {
+      clearInterval(heartbeatTimer);
+    }
 
     if (controller.signal.aborted || !this.activeRequests.get(command.requestId)) {
       throw new DOMException('Execution cancelled.', 'AbortError');
@@ -422,9 +518,9 @@ export class SimulationCoordinator {
               description: 'Rule-based agent policy used by the deterministic browser simulator.',
             });
             await this.dependencies.putWorkspaceRecord('agentVersions', {
-              id: 'agent_local_simulation_v1',
+              id: 'agent_local_simulation_v1_1',
               agentId: 'agent_local_simulation',
-              version: '1.0.0',
+              version: '1.1.0',
               configurationHash: finalRecord.configHash,
               createdAt: finalRecord.execution.startedAt,
             });
@@ -556,6 +652,10 @@ export class SimulationCoordinator {
       this.abortControllers.delete(command.requestId);
 
       for (const [executionId, owner] of this.executionOwners) {
+        if (owner === command.requestId) this.pendingGroqApprovals.delete(executionId);
+      }
+
+      for (const [executionId, owner] of this.executionOwners) {
         if (owner === command.requestId) this.executionOwners.delete(executionId);
       }
     }
@@ -576,12 +676,12 @@ export class SimulationCoordinator {
     }
 
     this.activeRequests.set(owner, false);
-    this.abortControllers.get(owner)?.abort();
     this.post({
-      type: RUNTIME_INTENTS.commandAccepted,
+      type: RUNTIME_INTENTS.cancelRequested,
       requestId: command.requestId,
       executionId: command.executionId,
     });
+    this.abortControllers.get(owner)?.abort();
   }
 
   private async handleApproval(
@@ -591,14 +691,35 @@ export class SimulationCoordinator {
     >,
   ): Promise<void> {
     try {
+      const pendingApproval = this.pendingGroqApprovals.get(command.executionId);
+
+      if (command.type === RUNTIME_INTENTS.approvalResolve && pendingApproval) {
+        this.pendingGroqApprovals.delete(command.executionId);
+        pendingApproval(command.approved);
+        this.post({
+          type: RUNTIME_INTENTS.commandAccepted,
+          requestId: command.requestId,
+          executionId: command.executionId,
+        });
+
+        return;
+      }
+
       const record = await this.dependencies.repository.get(command.executionId);
 
       if (!record) {
         throw new Error(`Execution "${command.executionId}" was not found.`);
       }
 
-      // Groq currently exposes no approval-gated action. A manual resume command
-      // must not fabricate a successful result for a provider execution.
+      if (
+        command.type === RUNTIME_INTENTS.approvalResolve &&
+        record.execution.provider === 'groq'
+      ) {
+        throw new Error('The Groq approval continuation is no longer active.');
+      }
+
+      // Groq approvals resume inside the original worker continuation. A manual resume
+      // command must not fabricate a successful result for a provider execution.
       if (
         command.type === RUNTIME_INTENTS.simulationResume &&
         record.execution.provider === 'groq'

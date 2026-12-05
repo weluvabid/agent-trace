@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SIMULATION_CONFIG } from './contracts';
 import { executeGroqAgent } from './groq-agent';
 
-function completion(body: unknown): Response {
+function completion(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
-    status: 200,
+    status,
     headers: { 'Content-Type': 'application/json' },
   });
 }
@@ -16,6 +16,7 @@ describe('Groq agent runtime', () => {
       .mockResolvedValueOnce(
         completion({
           model: 'test-model',
+          finishReason: 'tool_calls',
           message: {
             content: null,
             tool_calls: [
@@ -35,6 +36,7 @@ describe('Groq agent runtime', () => {
       .mockResolvedValueOnce(
         completion({
           model: 'test-model',
+          finishReason: 'stop',
           message: { content: 'Annual plans may qualify for a prorated refund.' },
           usage: { promptTokens: 130, completionTokens: 18, totalTokens: 148 },
         }),
@@ -262,36 +264,244 @@ describe('Groq approval policy', () => {
     expect(events.some((event) => event.type === 'output')).toBe(true);
   });
 
-  it('rejects a model-invented approval request because no approval-gated action is exposed', async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+  it('executes metric tool calls against the canonical scenario dataset', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          finishReason: 'tool_calls',
+          message: {
+            content: null,
+            tool_calls: [
+              {
+                id: 'call-metric',
+                type: 'function',
+                function: {
+                  name: 'calculate_metric',
+                  arguments: JSON.stringify({ metric: 'account_eligibility' }),
+                },
+              },
+            ],
+          },
+          usage: { promptTokens: 80, completionTokens: 12, totalTokens: 92 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          finishReason: 'stop',
+          message: { content: 'Account eligibility is 82.22% across the scenario period.' },
+          usage: { promptTokens: 120, completionTokens: 14, totalTokens: 134 },
+        }),
+      );
+    const events: { type: string; payload: unknown }[] = [];
+
+    await executeGroqAgent({
+      input: 'Calculate account eligibility.',
+      config: DEFAULT_SIMULATION_CONFIG,
+      executionId: 'execution-groq-metric',
+      signal: new AbortController().signal,
+      fetcher,
+      onEvent: async (event) => {
+        events.push(event);
+      },
+    });
+
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'tool_result',
+          payload: expect.objectContaining({
+            metric: 'account_eligibility',
+            value: 82.22,
+            numerator: 13_632,
+            denominator: 16_580,
+            dataset: 'agenttrace-business-scenario-v1',
+          }),
+        }),
+      ]),
+    );
+  });
+
+  it('pauses for human approval and continues the original Groq conversation', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          finishReason: 'tool_calls',
+          message: {
+            content: null,
+            tool_calls: [
+              {
+                id: 'approval-call',
+                type: 'function',
+                function: {
+                  name: 'request_human_approval',
+                  arguments: JSON.stringify({
+                    reason: 'Customer requested a refund.',
+                    requestedAction: 'Issue a refund of ₹4,500 to customer CUST-1042.',
+                  }),
+                },
+              },
+            ],
+          },
+          usage: { promptTokens: 20, completionTokens: 10, totalTokens: 30 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          finishReason: 'stop',
+          message: { content: 'The refund request was approved and is ready for processing.' },
+          usage: { promptTokens: 30, completionTokens: 10, totalTokens: 40 },
+        }),
+      );
+    const requestApproval = vi.fn(async () => true);
+    const events: { type: string; payload: unknown }[] = [];
+
+    const result = await executeGroqAgent({
+      input: 'Process the requested refund after human approval.',
+      config: DEFAULT_SIMULATION_CONFIG,
+      executionId: 'execution-groq-approval',
+      signal: new AbortController().signal,
+      fetcher,
+      requestApproval,
+      onEvent: async (event) => {
+        events.push(event);
+      },
+    });
+
+    expect(requestApproval).toHaveBeenCalledWith({
+      reason: 'Customer requested a refund.',
+      requestedAction: 'Issue a refund of ₹4,500 to customer CUST-1042.',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+
+    const resumedRequest = JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body)) as {
+      messages: { role: string; tool_call_id?: string; content?: string }[];
+    };
+
+    expect(resumedRequest.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: 'tool',
+          tool_call_id: 'approval-call',
+          content: JSON.stringify({ approved: true }),
+        }),
+      ]),
+    );
+    expect(result).toMatchObject({ model: 'test-model', toolCalls: 1, steps: 2 });
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'tool_call',
+          payload: expect.objectContaining({ tool: 'request_human_approval' }),
+        }),
+        expect.objectContaining({
+          type: 'tool_result',
+          payload: expect.objectContaining({ approved: true, executionMode: 'approval_handoff' }),
+        }),
+        expect.objectContaining({
+          type: 'output',
+          payload: expect.objectContaining({
+            text: 'The refund request was approved and is ready for processing.',
+          }),
+        }),
+      ]),
+    );
+  });
+
+  it('does not record a length-truncated provider response as a final output', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
       completion({
         model: 'test-model',
-        message: {
-          content: null,
-          tool_calls: [
-            {
-              id: 'approval-call',
-              type: 'function',
-              function: {
-                name: 'request_human_approval',
-                arguments: JSON.stringify({ reason: 'Research', requestedAction: 'Read policy' }),
-              },
-            },
-          ],
-        },
-        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+        finishReason: 'length',
+        message: { content: 'The refund policy states that customers may qualify' },
+        usage: { promptTokens: 100, completionTokens: 2_500, totalTokens: 2_600 },
       }),
     );
+    const events: { type: string; payload: unknown }[] = [];
 
     await expect(
       executeGroqAgent({
-        input: 'Research the refund policy.',
+        input: 'Explain the refund policy.',
         config: DEFAULT_SIMULATION_CONFIG,
-        executionId: 'execution-groq-invalid-approval',
+        executionId: 'execution-groq-truncated',
         signal: new AbortController().signal,
         fetcher,
-        onEvent: async () => undefined,
+        onEvent: async (event) => {
+          events.push(event);
+        },
       }),
-    ).rejects.toThrow('No such action is exposed by this agent');
+    ).rejects.toThrow('Groq response reached its completion token limit before finishing.');
+
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'error',
+          payload: expect.objectContaining({
+            code: 'PROVIDER_OUTPUT_TRUNCATED',
+            finishReason: 'length',
+          }),
+        }),
+      ]),
+    );
+    expect(events.some((event) => event.type === 'output')).toBe(false);
+  });
+
+  it('records provider retry attempts and their successful recovery', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('temporary failure', { status: 503 }))
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          finishReason: 'stop',
+          message: { content: 'The annual refund policy is available.' },
+          usage: { promptTokens: 20, completionTokens: 10, totalTokens: 30 },
+        }),
+      );
+    const events: { type: string; payload: unknown }[] = [];
+
+    await executeGroqAgent({
+      input: 'Summarise the annual refund policy.',
+      config: {
+        ...DEFAULT_SIMULATION_CONFIG,
+        behaviour: {
+          ...DEFAULT_SIMULATION_CONFIG.behaviour,
+          retryPolicy: { maxRetries: 1, baseDelayMs: 0 },
+        },
+      },
+      executionId: 'execution-groq-retry',
+      signal: new AbortController().signal,
+      fetcher,
+      onEvent: async (event) => {
+        events.push(event);
+      },
+    });
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'error',
+          payload: expect.objectContaining({
+            code: 'PROVIDER_RETRY',
+            outcome: 'retry_scheduled',
+            status: 503,
+          }),
+        }),
+        expect.objectContaining({
+          type: 'reasoning_summary',
+          payload: expect.objectContaining({
+            event: 'provider_retry_recovered',
+            retryAttempts: 1,
+            outcome: 'success',
+          }),
+        }),
+      ]),
+    );
   });
 });

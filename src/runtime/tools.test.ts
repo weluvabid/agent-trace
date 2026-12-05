@@ -1,9 +1,53 @@
 import { describe, expect, it } from 'vitest';
 import { SeededRandom } from './random';
 import { executeSimulatedTool } from './tools';
+import { calculateScenarioMetric } from './fixtures/scenario-data';
 
 describe('simulated tool registry', () => {
-  it('executes deterministic tools using the supplied random source', () => {
+  it('calculates business metrics from the canonical scenario observations', () => {
+    const conversion = calculateScenarioMetric('conversion_rate');
+    const eligibility = calculateScenarioMetric('account_eligibility');
+
+    expect(conversion).toMatchObject({
+      metric: 'conversion_rate',
+      sampleSize: 12,
+      dataset: 'agenttrace-business-scenario-v1',
+      periodStart: '2026-09-07',
+      periodEnd: '2026-11-23',
+      value: 3.86,
+    });
+    expect(eligibility).toMatchObject({
+      metric: 'account_eligibility',
+      sampleSize: 12,
+      value: 82.22,
+    });
+    expect(conversion.denominator).toBeGreaterThan(conversion.numerator);
+    expect(eligibility.denominator).toBeGreaterThan(eligibility.numerator);
+  });
+
+  it('returns identical metric results through the shared tool registry', () => {
+    const first = executeSimulatedTool(
+      'calculate_metric',
+      { metric: 'conversion_rate' },
+      new SeededRandom(7),
+    );
+    const second = executeSimulatedTool(
+      'calculate_metric',
+      { metric: 'conversion_rate' },
+      new SeededRandom(99),
+    );
+
+    expect(first).toEqual(second);
+    expect(first.output).toMatchObject({
+      metric: 'conversion_rate',
+      unit: 'percent',
+      numerator: expect.any(Number),
+      denominator: expect.any(Number),
+      dataset: 'agenttrace-business-scenario-v1',
+    });
+  });
+
+  it('keeps metric results deterministic regardless of the supplied random source', () => {
     const first = executeSimulatedTool(
       'calculate_metric',
       { metric: 'conversion_rate' },

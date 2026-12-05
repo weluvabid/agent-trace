@@ -7,6 +7,7 @@ import { SimulationCoordinator } from '../application/simulation/simulation-coor
 import {
   claimSimulationRequest,
   finishSimulationRequest,
+  heartbeatSimulationExecution,
   indexedDbExecutionRepository,
 } from '../persistence/repository';
 import { withExecutionLock } from '../persistence/ownership';
@@ -34,11 +35,12 @@ const coordinator = new SimulationCoordinator({
   claimRequest: claimSimulationRequest,
   finishRequest: finishSimulationRequest,
   repository: indexedDbExecutionRepository,
+  heartbeatExecution: heartbeatSimulationExecution,
   withExecutionLock,
   putWorkspaceRecord,
   simulate: simulateExecution,
-  simulateGroq: (input, config, executionId, signal, onEvent) =>
-    executeGroqAgent({ input, config, executionId, signal, onEvent }),
+  simulateGroq: (input, config, executionId, signal, onEvent, requestApproval) =>
+    executeGroqAgent({ input, config, executionId, signal, onEvent, requestApproval }),
   send: post,
   delay: (milliseconds): Promise<void> =>
     new Promise<void>((resolve) => scope.setTimeout(resolve, milliseconds)),

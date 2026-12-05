@@ -6,6 +6,7 @@ export const RUNTIME_INTENTS = {
   simulationResume: 'simulation.resume',
   runtimeReady: 'runtime.ready',
   commandAccepted: 'command.accepted',
+  cancelRequested: 'simulation.cancel_requested',
   executionUpdated: 'execution.updated',
   simulationProgress: 'simulation.progress',
   commandError: 'command.error',

@@ -1,12 +1,13 @@
 import 'fake-indexeddb/auto';
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { TraceEvent } from '../domain/model';
 import type { SimulationRecord } from '../runtime/contracts';
 import {
   claimSimulationRequest,
   failRunningExecutionAfterWorkerCrash,
   getSimulationRecord,
+  heartbeatSimulationExecution,
   recoverStaleExecutions,
   saveSimulationRecord,
   updateSimulationRecord,
@@ -42,10 +43,63 @@ function createEvent(executionId: string, id: string, sequence: number): TraceEv
 }
 
 describe('IndexedDB execution persistence', () => {
+  beforeEach(async () => {
+    const database = await getWorkspaceDatabase();
+    const stores = [
+      'executions',
+      'traceEvents',
+      'agents',
+      'agentVersions',
+      'simulationConfigs',
+      'evaluationSuites',
+      'evaluationResults',
+      'simulationRequests',
+    ] as const;
+    const transaction = database.transaction([...stores], 'readwrite');
+
+    await Promise.all(stores.map((store) => transaction.objectStore(store).clear()));
+    await transaction.done;
+  });
+
+  it('refreshes a live worker lease without changing the trace', async () => {
+    await saveSimulationRecord({
+      ...createRecord('heartbeat-execution'),
+      workerLease: { requestId: 'heartbeat-request', heartbeatAt: '2026-12-05T00:00:00.000Z' },
+    });
+
+    const updated = await heartbeatSimulationExecution(
+      'heartbeat-execution',
+      'heartbeat-request',
+      '2026-12-05T00:01:00.000Z',
+    );
+    const record = await getSimulationRecord('heartbeat-execution');
+
+    expect(updated).toBe(true);
+    expect(record?.workerLease?.heartbeatAt).toBe('2026-12-05T00:01:00.000Z');
+    expect(record?.events).toEqual([]);
+  });
+
+  it('does not refresh a lease owned by another request', async () => {
+    await saveSimulationRecord({
+      ...createRecord('heartbeat-owner'),
+      workerLease: { requestId: 'owner-request', heartbeatAt: '2026-12-05T00:00:00.000Z' },
+    });
+
+    const updated = await heartbeatSimulationExecution(
+      'heartbeat-owner',
+      'different-request',
+      '2026-12-05T00:01:00.000Z',
+    );
+    const record = await getSimulationRecord('heartbeat-owner');
+
+    expect(updated).toBe(false);
+    expect(record?.workerLease?.heartbeatAt).toBe('2026-12-05T00:00:00.000Z');
+  });
   it('opens the shared schema with the required stores and trace indexes', async () => {
     const database = await getWorkspaceDatabase();
 
-    expect(database.version).toBe(3);
+    expect(database.version).toBe(4);
+    expect(Array.from(database.objectStoreNames)).not.toContain('simulationCheckpoints');
     expect(Array.from(database.objectStoreNames)).toEqual(
       expect.arrayContaining([
         'executions',
@@ -55,7 +109,6 @@ describe('IndexedDB execution persistence', () => {
         'simulationConfigs',
         'evaluationSuites',
         'evaluationResults',
-        'simulationCheckpoints',
         'simulationRequests',
       ]),
     );

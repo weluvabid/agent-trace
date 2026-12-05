@@ -50,8 +50,15 @@ export function useExecutionInspector({
     };
 
     const channel = new BroadcastChannel(WORKSPACE_CHANNEL);
-    const onWorkspaceUpdate = (event: MessageEvent<{ executionId?: string }>): void => {
-      if (event.data.executionId !== initialExecution.id) return;
+    const onWorkspaceUpdate = (
+      event: MessageEvent<{ executionId?: string; type?: string }>,
+    ): void => {
+      if (
+        event.data.executionId !== initialExecution.id &&
+        event.data.type !== 'workspace-recovery'
+      ) {
+        return;
+      }
 
       void indexedDbExecutionRepository
         .get(initialExecution.id)

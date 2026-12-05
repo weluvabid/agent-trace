@@ -3,7 +3,7 @@ import type { TraceEvent } from '../domain/model';
 import type { SimulationRecord } from '../runtime/contracts';
 
 export const WORKSPACE_DATABASE_NAME = 'agenttrace-workspace';
-export const WORKSPACE_DATABASE_VERSION = 3;
+export const WORKSPACE_DATABASE_VERSION = 4;
 
 export interface SimulationRequestRecord {
   readonly id: string;
@@ -58,10 +58,6 @@ export interface AgentTraceDatabase extends DBSchema {
     key: string;
     value: WorkspaceRecord;
   };
-  simulationCheckpoints: {
-    key: string;
-    value: WorkspaceRecord;
-  };
   simulationRequests: {
     key: string;
     value: SimulationRequestRecord;
@@ -100,13 +96,23 @@ export function getWorkspaceDatabase(): Promise<IDBPDatabase<AgentTraceDatabase>
             events.createIndex('eventId', 'eventId', { unique: true });
           }
 
+          // This store existed in an earlier schema but is intentionally absent from
+          // AgentTraceDatabase. Use the native IndexedDB type for legacy-store migration.
+          const legacyDatabase = database as unknown as IDBDatabase;
+
+          if (
+            _oldVersion < 4 &&
+            legacyDatabase.objectStoreNames.contains('simulationCheckpoints')
+          ) {
+            legacyDatabase.deleteObjectStore('simulationCheckpoints');
+          }
+
           for (const store of [
             'agents',
             'agentVersions',
             'simulationConfigs',
             'evaluationSuites',
             'evaluationResults',
-            'simulationCheckpoints',
             'simulationRequests',
           ] as const) {
             if (!database.objectStoreNames.contains(store)) {

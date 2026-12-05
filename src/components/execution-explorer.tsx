@@ -17,6 +17,7 @@ export function ExecutionExplorer() {
     records,
     busy,
     activeExecutionId,
+    cancelPending,
     runtimeError,
     workspaceError,
     startSimulation,
@@ -105,8 +106,8 @@ export function ExecutionExplorer() {
               </p>
             </div>
             {busy && activeExecutionId ? (
-              <Button variant="outline" onClick={cancelSimulation}>
-                Cancel current
+              <Button variant="outline" onClick={cancelSimulation} disabled={cancelPending}>
+                {cancelPending ? 'Stopping…' : 'Cancel current'}
               </Button>
             ) : null}
           </section>

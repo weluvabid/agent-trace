@@ -51,11 +51,13 @@ import {
   SidebarTrigger,
 } from '@/components/ui/sidebar';
 import { recoverStaleExecutions } from '@/persistence/database';
+import { WORKSPACE_CHANNEL } from '@/config/channels';
 
 function WorkspaceRecoveryMonitor() {
   useEffect(() => {
     let stopped = false;
     let running = false;
+    const channel = new BroadcastChannel(WORKSPACE_CHANNEL);
 
     const check = async (): Promise<void> => {
       if (stopped || running || document.visibilityState === 'hidden') return;
@@ -63,7 +65,11 @@ function WorkspaceRecoveryMonitor() {
       running = true;
 
       try {
-        await recoverStaleExecutions();
+        const recovered = await recoverStaleExecutions();
+
+        if (recovered > 0) {
+          channel.postMessage({ type: 'workspace-recovery', recovered });
+        }
       } catch {
         // Recovery is best-effort here; the next low-priority pass retries it.
       } finally {
@@ -83,6 +89,7 @@ function WorkspaceRecoveryMonitor() {
 
     return () => {
       stopped = true;
+      channel.close();
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
@@ -178,10 +185,10 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
         </SidebarContent>
         <SidebarFooter>
           <div className="rounded-lg border bg-background p-3 group-data-[collapsible=icon]:hidden">
-            <div className="flex items-center gap-2 text-xs font-medium">
-              <span className="size-2 rounded-full bg-emerald-500" /> Browser worker online
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">Persisted in this browser</p>
+            <p className="text-xs font-medium">Local browser workspace</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Execution history is persisted in IndexedDB.
+            </p>
           </div>
           <p className="px-1 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
             AgentTrace 0.2.0

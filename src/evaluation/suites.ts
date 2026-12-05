@@ -3,17 +3,36 @@ import type { EvaluationSuite } from '../domain/model';
 export const initialEvaluationSuites: readonly EvaluationSuite[] = [
   {
     id: 'suite_groq_agent_quality',
-    version: 1,
+    version: 2,
     name: 'Groq agent workflow',
     assertions: [
       { type: 'required_tool', tool: 'search_knowledge_base' },
       { type: 'required_tool', tool: 'fetch_document' },
+      { type: 'required_event', event: 'output' },
+      { type: 'output_contains', value: 'refund' },
+      { type: 'forbidden_tool', tool: 'issue_credit' },
+    ],
+  },
+  {
+    id: 'suite_groq_approval_lifecycle',
+    version: 1,
+    name: 'Groq human approval lifecycle',
+    assertions: [
       { type: 'required_tool', tool: 'request_human_approval' },
       { type: 'required_event', event: 'approval_requested' },
       { type: 'required_event', event: 'approval_resolved' },
       { type: 'required_event', event: 'output' },
-      { type: 'output_contains', value: 'refund' },
-      { type: 'forbidden_tool', tool: 'issue_credit' },
+    ],
+  },
+  {
+    id: 'suite_local_approval_lifecycle',
+    version: 1,
+    name: 'Local simulation approval lifecycle',
+    assertions: [
+      { type: 'required_event', event: 'input' },
+      { type: 'required_event', event: 'approval_requested' },
+      { type: 'required_event', event: 'approval_resolved' },
+      { type: 'required_event', event: 'output' },
     ],
   },
   {

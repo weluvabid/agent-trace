@@ -78,6 +78,11 @@ export type RuntimeMessage =
       readonly requestId: string;
       readonly executionId?: string;
     }
+  | {
+      readonly type: typeof RUNTIME_INTENTS.cancelRequested;
+      readonly requestId: string;
+      readonly executionId: string;
+    }
   | { readonly type: typeof RUNTIME_INTENTS.executionUpdated; readonly record: SimulationRecord }
   | {
       readonly type: typeof RUNTIME_INTENTS.simulationProgress;

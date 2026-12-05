@@ -1,6 +1,7 @@
 import MiniSearch from 'minisearch';
 import { z } from 'zod';
 import type { SeededRandom } from './random';
+import { calculateScenarioMetric } from './fixtures/scenario-data';
 
 export const TOOL_NAMES = ['search_knowledge_base', 'fetch_document', 'calculate_metric'] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -197,10 +198,8 @@ const implementations: Readonly<
       content: document.content,
     };
   },
-  calculate_metric: (args, random) => ({
-    metric: args.metric,
-    value: Number((random.next() * 12 + 2).toFixed(2)),
-    unit: 'percent',
+  calculate_metric: (args) => ({
+    ...calculateScenarioMetric(args.metric as 'conversion_rate' | 'account_eligibility'),
   }),
 };
 

@@ -1,12 +1,7 @@
 import { getWorkspaceDatabase, type WorkspaceRecord } from './database-config';
 
 type WorkspaceStoreName =
-  | 'agents'
-  | 'agentVersions'
-  | 'evaluationSuites'
-  | 'evaluationResults'
-  | 'simulationConfigs'
-  | 'simulationCheckpoints';
+  'agents' | 'agentVersions' | 'evaluationSuites' | 'evaluationResults' | 'simulationConfigs';
 
 export async function putWorkspaceRecord<T extends WorkspaceRecord>(
   storeName: WorkspaceStoreName,

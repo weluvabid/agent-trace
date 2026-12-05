@@ -79,7 +79,7 @@ function belongsToAgent(record: SimulationRecord, agentId: string): boolean {
 
   return (
     record.execution.provider === 'local_simulation' ||
-    record.execution.agentVersionId === 'agent_local_simulation_v1'
+    record.execution.agentVersionId.startsWith('agent_local_simulation_v')
   );
 }
 

@@ -5,6 +5,7 @@ import {
   saveSimulationRecord,
   updateSimulationRecord,
   recoverStaleExecutions,
+  heartbeatSimulationExecution,
   claimSimulationRequest,
   finishSimulationRequest,
   failRunningExecutionAfterWorkerCrash,
@@ -28,4 +29,9 @@ export const indexedDbExecutionRepository: ExecutionRepository = {
   update: updateSimulationRecord,
 };
 
-export { claimSimulationRequest, finishSimulationRequest, failRunningExecutionAfterWorkerCrash };
+export {
+  claimSimulationRequest,
+  finishSimulationRequest,
+  failRunningExecutionAfterWorkerCrash,
+  heartbeatSimulationExecution,
+};

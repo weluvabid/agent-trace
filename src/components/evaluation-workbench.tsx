@@ -1,14 +1,7 @@
 'use client';
 
-import { useCallback, useState } from 'react';
-import { ClipboardCheck, ListChecks, Plus, ShieldCheck } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { useCallback, useEffect, useState } from 'react';
+import { ShieldCheck } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import type { ExecutionViewModel } from '@/runtime/contracts';
 import { useExecutionRecords } from '@/hooks/use-execution-records';
@@ -81,6 +74,34 @@ export function EvaluationWorkbench() {
   const duration = storedRecord ? getExecutionDuration(scenario) : undefined;
   const activeResult = results.find((result) => result.id === activeResultId);
   const passCount = results.filter((result) => result.passed).length;
+
+  useEffect(() => {
+    const handleCreate = (event: Event): void => {
+      const action = (event as CustomEvent<string>).detail;
+
+      if (action === 'suite') {
+        setDraftName('New evaluation suite');
+        setDraftAssertions([createAssertion('required_event')]);
+        setCreatingVersion(false);
+        setCreating(true);
+      } else if (action === 'evaluation') {
+        setActiveResultId(undefined);
+        setEvaluationMode('new');
+        setAssertionsOpen(false);
+        setEvaluationOpen(true);
+      }
+    };
+
+    window.addEventListener('agenttrace:create', handleCreate);
+    const pending = window.sessionStorage.getItem('agenttrace:pending-create');
+
+    if (pending === 'evaluation' || pending === 'suite') {
+      window.sessionStorage.removeItem('agenttrace:pending-create');
+      handleCreate(new CustomEvent('agenttrace:create', { detail: pending }));
+    }
+
+    return () => window.removeEventListener('agenttrace:create', handleCreate);
+  }, []);
 
   async function saveSuite(): Promise<void> {
     const name = draftName.trim();
@@ -192,35 +213,6 @@ export function EvaluationWorkbench() {
             Run deterministic, versioned assertions against recorded agent executions.
           </p>
         </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" className="self-start sm:self-auto">
-              <Plus className="mr-2 size-4" /> Create
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            <DropdownMenuItem
-              onSelect={() => {
-                setDraftName('New evaluation suite');
-                setDraftAssertions([createAssertion('required_event')]);
-                setCreatingVersion(false);
-                setCreating(true);
-              }}
-            >
-              <ListChecks className="size-4" /> Create Suite
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => {
-                setActiveResultId(undefined);
-                setEvaluationMode('new');
-                setAssertionsOpen(false);
-                setEvaluationOpen(true);
-              }}
-            >
-              <ClipboardCheck className="size-4" /> Create Evaluation
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
       </section>
 
       <section className="grid gap-3 sm:grid-cols-3">

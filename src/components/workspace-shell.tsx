@@ -1,9 +1,30 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { Activity, Bot, GitCompareArrows, Settings, ShieldCheck } from 'lucide-react';
+import { usePathname, useRouter } from 'next/navigation';
+import {
+  Activity,
+  Bot,
+  ChevronDown,
+  ClipboardCheck,
+  Cpu,
+  GitCompareArrows,
+  ListChecks,
+  Plus,
+  Settings,
+  ShieldCheck,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   Sidebar,
   SidebarContent,
@@ -44,6 +65,19 @@ function routeLabel(pathname: string): string {
 
 export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNode }>) {
   const pathname = usePathname();
+  const router = useRouter();
+  const dispatchCreate = (action: string): void => {
+    const target = action === 'evaluation' || action === 'suite' ? '/evaluations' : '/';
+
+    if (pathname === target) {
+      window.dispatchEvent(new CustomEvent('agenttrace:create', { detail: action }));
+
+      return;
+    }
+
+    window.sessionStorage.setItem('agenttrace:pending-create', action);
+    router.push(target);
+  };
   const activeLabel = routeLabel(pathname);
 
   return (
@@ -116,9 +150,45 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
           <span className="text-sm text-muted-foreground">Workspace</span>
           <span className="text-muted-foreground">/</span>
           <span className="text-sm font-medium">{activeLabel}</span>
-          <div className="ml-auto hidden items-center gap-2 sm:flex">
-            <Badge variant="outline">Browser runtime</Badge>
-            <Badge variant="secondary">IndexedDB</Badge>
+          <div className="ml-auto flex items-center gap-2">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  aria-label="Open create menu"
+                  variant="outline"
+                  size="sm"
+                  className="gap-3 px-3"
+                >
+                  <Plus className="size-4" />
+                  <ChevronDown className="size-4 text-muted-foreground" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Executions</DropdownMenuLabel>
+                  <DropdownMenuItem onSelect={() => dispatchCreate('groq-task')}>
+                    <Bot className="size-4" /> New Groq Agent Task
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => dispatchCreate('local-task')}>
+                    <Cpu className="size-4" /> New Local Agent Task
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Evaluations</DropdownMenuLabel>
+                  <DropdownMenuItem onSelect={() => dispatchCreate('evaluation')}>
+                    <ClipboardCheck className="size-4" /> New Evaluation
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => dispatchCreate('suite')}>
+                    <ListChecks className="size-4" /> New Evaluation Suite
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <div className="hidden items-center gap-2 sm:flex">
+              <Badge variant="outline">Browser runtime</Badge>
+              <Badge variant="secondary">IndexedDB</Badge>
+            </div>
           </div>
         </header>
         {children}

@@ -1,15 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { Bot, ChevronDown, Cpu, Plus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import type { ExecutionProvider } from '@/domain/model';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ExecutionGrid } from '@/components/execution-grid';
@@ -27,7 +19,6 @@ export function ExecutionExplorer() {
     activeExecutionId,
     runtimeError,
     workspaceError,
-    hydrated,
     startSimulation,
     cancelSimulation,
   } = useSimulationRuntime();
@@ -65,6 +56,26 @@ export function ExecutionExplorer() {
     openSettings();
   };
 
+  useEffect(() => {
+    const handleCreate = (event: Event): void => {
+      const action = (event as CustomEvent<string>).detail;
+
+      if (action === 'local-task') openNewTask('local_simulation');
+
+      if (action === 'groq-task') openNewTask('groq');
+    };
+
+    window.addEventListener('agenttrace:create', handleCreate);
+    const pending = window.sessionStorage.getItem('agenttrace:pending-create');
+
+    if (pending === 'local-task' || pending === 'groq-task') {
+      window.sessionStorage.removeItem('agenttrace:pending-create');
+      handleCreate(new CustomEvent('agenttrace:create', { detail: pending }));
+    }
+
+    return () => window.removeEventListener('agenttrace:create', handleCreate);
+  });
+
   return (
     <div className="min-h-screen bg-background">
       <div className="min-w-0">
@@ -93,33 +104,11 @@ export function ExecutionExplorer() {
                 reproducible behaviour or Groq for live model inference.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {busy && activeExecutionId ? (
-                <Button variant="outline" onClick={cancelSimulation}>
-                  Cancel current
-                </Button>
-              ) : null}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button disabled={busy || !hydrated}>
-                    <Plus className="mr-2 size-4" />
-                    New Agent Task
-                    <ChevronDown className="ml-2 size-4 opacity-70" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuItem onSelect={() => openNewTask('local_simulation')}>
-                    <Cpu className="mr-2 size-4" />
-                    Local
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => openNewTask('groq')}>
-                    <Bot className="mr-2 size-4" />
-                    Groq
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+            {busy && activeExecutionId ? (
+              <Button variant="outline" onClick={cancelSimulation}>
+                Cancel current
+              </Button>
+            ) : null}
           </section>
 
           <SimulationSettingsDialog

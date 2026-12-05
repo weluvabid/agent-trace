@@ -85,3 +85,17 @@ GROQ_MODEL=your-groq-model-id
 ```
 
 Restart the Next.js development server after changing environment variables. The provider route reads the API key server-side. Groq runs one execution per request. The runtime records model-selected tool calls, fixture results, approval handoffs and decisions, model identity, token usage, and the final output in the persisted trace.
+
+### Groq run protection
+
+The Groq provider route is protected by Vercel Firewall rate limiting. Configure a custom **Fixed Window** rule with:
+
+- Match: `POST /api/runtime/provider`
+- Counting key: source IP
+- Window: `10 minutes`
+- Request limit: `40`
+- Action: `Default` (HTTP 429)
+
+This limits provider-step requests rather than execution starts. The Groq agent is capped at eight provider HTTP requests per execution, including retries, so the window accommodates five maximum-length executions per IP. Keep the rule scoped to this route; it must not affect unrelated application routes.
+
+The server also records Groq quota headers in Vercel Runtime Cache. New provider requests are paused when the observed daily request quota reaches the 25% reserve or the token-per-minute quota is exhausted. Temporary provider failures activate a short cooldown. If Groq is unavailable for a provider or network reason, AgentTrace preserves the failed Groq trace and starts a separate deterministic local execution. Invalid model output, cancellation, and approval decisions do not trigger fallback.

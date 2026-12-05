@@ -451,6 +451,56 @@ describe('Groq approval policy', () => {
     expect(events.some((event) => event.type === 'output')).toBe(false);
   });
 
+  it('caps total provider HTTP requests at eight including retries', async () => {
+    const fetcher = vi.fn<typeof fetch>();
+
+    // Four successful tool-call steps each recover from one transient 503.
+    // The next step attempts request nine and must be stopped by the global cap.
+    for (let step = 0; step < 4; step += 1) {
+      fetcher
+        .mockResolvedValueOnce(new Response('temporary failure', { status: 503 }))
+        .mockResolvedValueOnce(
+          completion({
+            model: 'test-model',
+            finishReason: 'tool_calls',
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: `call-budget-${step}`,
+                  type: 'function',
+                  function: {
+                    name: 'fetch_document',
+                    arguments: JSON.stringify({ documentId: `policy-v${step + 1}` }),
+                  },
+                },
+              ],
+            },
+            usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12 },
+          }),
+        );
+    }
+
+    await expect(
+      executeGroqAgent({
+        input: 'Summarise the annual refund policy.',
+        config: {
+          ...DEFAULT_SIMULATION_CONFIG,
+          behaviour: {
+            ...DEFAULT_SIMULATION_CONFIG.behaviour,
+            retryPolicy: { maxRetries: 2, baseDelayMs: 0 },
+          },
+        },
+        executionId: 'execution-groq-request-budget',
+        signal: new AbortController().signal,
+        fetcher,
+        onEvent: async () => undefined,
+      }),
+    ).rejects.toThrow('Groq agent reached the 8-request provider limit.');
+
+    expect(fetcher).toHaveBeenCalledTimes(8);
+  });
+
   it('records provider retry attempts and their successful recovery', async () => {
     const fetcher = vi
       .fn<typeof fetch>()

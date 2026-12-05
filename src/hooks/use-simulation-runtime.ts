@@ -7,6 +7,7 @@ import { DEFAULT_SIMULATION_CONFIG } from '@/runtime/contracts';
 import type { RuntimeMessage } from '@/runtime/contracts';
 import { SimulationWorkerClient } from '@/runtime/worker-client';
 import { useExecutionRecords } from '@/hooks/use-execution-records';
+import { toast } from 'sonner';
 
 export interface SimulationOptions {
   readonly provider?: 'local_simulation' | 'groq';
@@ -97,6 +98,10 @@ export function useSimulationRuntime() {
           setActiveExecutionId(null);
           setCancelPending(false);
         }
+      } else if (message.type === RUNTIME_INTENTS.providerFallback) {
+        toast.warning('Groq is unavailable. A local simulation was started instead.', {
+          description: message.reason,
+        });
       } else if (message.type === RUNTIME_INTENTS.cancelRequested) {
         setCancelPending(true);
       } else if (message.type === RUNTIME_INTENTS.commandAccepted) {

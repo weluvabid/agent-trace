@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isAllowedGroqScenarioRequest } from '@/runtime/scenario-guard';
+import {
+  checkGroqProtection,
+  getRetryAfterSeconds,
+  markGroqUnavailable,
+  recordGroqResponse,
+} from '@/runtime/groq/protection';
 
 const toolCallSchema = z
   .object({
@@ -162,6 +168,26 @@ export async function POST(request: Request) {
   }
 
   try {
+    const protection = await checkGroqProtection();
+
+    if (!protection.allowed) {
+      return NextResponse.json(
+        {
+          error: 'Groq is temporarily unavailable due to provider quota protection.',
+          code: protection.code,
+        },
+        {
+          status: 429,
+          headers: protection.retryAfterSeconds
+            ? {
+                'Retry-After': String(protection.retryAfterSeconds),
+                'X-AgentTrace-Fallback': 'true',
+              }
+            : { 'X-AgentTrace-Fallback': 'true' },
+        },
+      );
+    }
+
     const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -181,9 +207,16 @@ export async function POST(request: Request) {
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
     });
 
+    await recordGroqResponse(response.headers).catch(() => undefined);
     const body: unknown = await response.json().catch(() => null);
 
     if (!response.ok) {
+      const retryAfterSeconds = getRetryAfterSeconds(response.headers, response.status);
+
+      if (response.status === 429 || response.status >= 500) {
+        await markGroqUnavailable(`Groq returned HTTP ${response.status}.`, retryAfterSeconds);
+      }
+
       const upstreamMessage =
         typeof body === 'object' && body !== null && 'error' in body ? body.error : undefined;
       const message =
@@ -194,7 +227,16 @@ export async function POST(request: Request) {
           ? upstreamMessage.message.slice(0, 500)
           : `Groq returned HTTP ${response.status}.`;
 
-      return NextResponse.json({ error: message }, { status: 502 });
+      return NextResponse.json(
+        {
+          error: message,
+          code: response.status === 429 ? 'GROQ_RATE_LIMITED' : 'GROQ_UPSTREAM_UNAVAILABLE',
+        },
+        {
+          status: response.status === 429 ? 429 : 502,
+          headers: { 'Retry-After': String(retryAfterSeconds), 'X-AgentTrace-Fallback': 'true' },
+        },
+      );
     }
 
     const completion = completionSchema.safeParse(body);
@@ -224,7 +266,12 @@ export async function POST(request: Request) {
         ? 'Groq request timed out after 30 seconds.'
         : 'Unable to reach Groq. Check the connection and try again.';
 
-    return NextResponse.json({ error: message }, { status: 502 });
+    await markGroqUnavailable(message, 30).catch(() => undefined);
+
+    return NextResponse.json(
+      { error: message, code: 'GROQ_NETWORK_UNAVAILABLE' },
+      { status: 502, headers: { 'Retry-After': '30', 'X-AgentTrace-Fallback': 'true' } },
+    );
   }
 }
 

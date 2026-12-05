@@ -54,6 +54,8 @@ export interface Execution {
   readonly instructionVersion?: string;
   readonly toolDefinitionVersion?: string;
   readonly providerConfigHash?: string;
+  readonly fallbackFromExecutionId?: string;
+  readonly fallbackReason?: string;
 }
 
 export interface TraceEvent<TPayload = unknown> {

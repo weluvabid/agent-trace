@@ -85,6 +85,12 @@ export type RuntimeMessage =
     }
   | { readonly type: typeof RUNTIME_INTENTS.executionUpdated; readonly record: SimulationRecord }
   | {
+      readonly type: typeof RUNTIME_INTENTS.providerFallback;
+      readonly failedExecutionId: string;
+      readonly fallbackExecutionId: string;
+      readonly reason: string;
+    }
+  | {
       readonly type: typeof RUNTIME_INTENTS.simulationProgress;
       readonly completed: number;
       readonly total: number;

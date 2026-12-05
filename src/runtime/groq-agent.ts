@@ -44,6 +44,13 @@ export interface GroqAgentResult {
   readonly steps: number;
 }
 
+export class GroqProviderUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GroqProviderUnavailableError';
+  }
+}
+
 export interface GroqAgentOptions {
   readonly input: string;
   readonly config: SimulationConfig;
@@ -120,6 +127,7 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
   const usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   let sequence = 0;
   let toolCalls = 0;
+  let providerRequests = 0;
   const toolCallFingerprints = new Map<string, number>();
   let knowledgeSearches = 0;
 
@@ -167,6 +175,13 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
       options.signal,
       options.config.behaviour.retryPolicy.maxRetries,
       async (retryEvent) => emit('error', retryEvent),
+      () => {
+        if (providerRequests >= maxSteps) {
+          throw new Error(`Groq agent reached the ${maxSteps}-request provider limit.`);
+        }
+
+        providerRequests += 1;
+      },
     );
     const durationMs = Date.now() - startedAt;
     const body: unknown = await response.json().catch(() => null);
@@ -179,6 +194,10 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
         typeof body.error === 'string'
           ? body.error
           : `Groq request failed with HTTP ${response.status}.`;
+
+      if (response.status === 429 || response.headers.get('x-agenttrace-fallback') === 'true') {
+        throw new GroqProviderUnavailableError(message);
+      }
 
       throw new Error(message);
     }
@@ -380,6 +399,7 @@ async function fetchGroqWithRetry(
   signal: AbortSignal,
   configuredRetries: number,
   onRetryEvent: (event: Readonly<Record<string, unknown>>) => Promise<void>,
+  consumeProviderRequest: () => void,
 ): Promise<{ readonly response: Response; readonly retryAttempts: number }> {
   const maxRetries = Math.min(configuredRetries, 2);
   let retryAttempts = 0;
@@ -388,6 +408,8 @@ async function fetchGroqWithRetry(
     if (signal.aborted) throw new DOMException('Execution cancelled.', 'AbortError');
 
     let response: Response;
+
+    consumeProviderRequest();
 
     try {
       response = await fetcher('/api/runtime/provider', init);
@@ -411,13 +433,21 @@ async function fetchGroqWithRetry(
         delayMs,
       });
 
-      if (exhausted) throw error;
+      if (exhausted) {
+        throw new GroqProviderUnavailableError(
+          error instanceof Error ? error.message : 'Unable to reach Groq.',
+        );
+      }
 
       await abortableDelay(delayMs, signal);
       continue;
     }
 
-    if (response.status !== 429 && response.status < 500) {
+    if (
+      response.status === 429 ||
+      response.headers.get('x-agenttrace-fallback') === 'true' ||
+      response.status < 500
+    ) {
       return { response, retryAttempts };
     }
 

@@ -2,7 +2,7 @@ import { RUNTIME_INTENTS } from '@/config/intents';
 import { resolveApproval, resumeApprovedExecution } from '../../domain/approval';
 import { transitionExecution } from '../../domain/state-machine';
 import type { TraceEvent } from '../../domain/model';
-import { createGroqExecution } from '../../runtime/groq-agent';
+import { createGroqExecution, GroqProviderUnavailableError } from '../../runtime/groq-agent';
 import type { GroqAgentResult } from '../../runtime/groq-agent';
 import type {
   RuntimeCommand,
@@ -466,11 +466,68 @@ export class SimulationCoordinator {
 
       if (command.provider === 'groq') {
         const executionId = this.dependencies.createExecutionId();
+        let acceptedExecutionId = executionId;
 
-        await this.dependencies.withExecutionLock(executionId, async () =>
-          this.executeGroqRequest(command, config, executionId),
-        );
-        executionIds.push(executionId);
+        try {
+          await this.dependencies.withExecutionLock(executionId, async () =>
+            this.executeGroqRequest(command, config, executionId),
+          );
+        } catch (error) {
+          const aborted = this.abortControllers.get(command.requestId)?.signal.aborted;
+
+          if (!(error instanceof GroqProviderUnavailableError) || aborted) throw error;
+
+          await this.failInterruptedRecord(command.requestId, error);
+          const fallbackExecutionId = this.dependencies.createExecutionId();
+          const simulated = this.dependencies.simulate(
+            command.input,
+            config,
+            0,
+            fallbackExecutionId,
+          );
+          const fallbackRecord: SimulationRecord = {
+            ...simulated,
+            execution: {
+              ...simulated.execution,
+              provider: 'local_simulation',
+              isSimulated: true,
+              fallbackFromExecutionId: executionId,
+              fallbackReason: error.message.slice(0, 240),
+            },
+          };
+
+          this.executionOwners.set(fallbackExecutionId, command.requestId);
+          await this.dependencies.putWorkspaceRecord('agents', {
+            id: 'agent_local_simulation',
+            name: 'Local simulation agent',
+            description: 'Rule-based agent policy used by the deterministic browser simulator.',
+          });
+          await this.dependencies.putWorkspaceRecord('agentVersions', {
+            id: 'agent_local_simulation_v1_1',
+            agentId: 'agent_local_simulation',
+            version: '1.1.0',
+            configurationHash: fallbackRecord.configHash,
+            createdAt: fallbackRecord.execution.startedAt,
+          });
+          await this.dependencies.putWorkspaceRecord('simulationConfigs', {
+            id: fallbackRecord.configHash,
+            config,
+            algorithmVersion: fallbackRecord.algorithmVersion,
+            createdAt: fallbackRecord.execution.startedAt,
+          });
+          await this.persistRecord(fallbackRecord, true);
+          acceptedExecutionId = fallbackExecutionId;
+          executionIds.push(fallbackExecutionId);
+          this.post({
+            type: RUNTIME_INTENTS.providerFallback,
+            failedExecutionId: executionId,
+            fallbackExecutionId,
+            reason: error.message,
+          });
+        }
+
+        if (executionIds.length === 0) executionIds.push(executionId);
+
         completedCount = 1;
         await this.dependencies.finishRequest(command.requestId, 'completed');
         this.post({
@@ -481,7 +538,7 @@ export class SimulationCoordinator {
         this.post({
           type: RUNTIME_INTENTS.commandAccepted,
           requestId: command.requestId,
-          executionId,
+          executionId: acceptedExecutionId,
         });
 
         return;

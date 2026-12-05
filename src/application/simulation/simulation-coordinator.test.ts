@@ -7,6 +7,7 @@ import type {
   SimulationConfig,
   SimulationRecord,
 } from '../../runtime/contracts';
+import { GroqProviderUnavailableError } from '../../runtime/groq-agent';
 import { SimulationCoordinator } from './simulation-coordinator';
 import type { SimulationCoordinatorDependencies } from './simulation-coordinator';
 
@@ -53,6 +54,7 @@ function createHarness(options?: {
   readonly simulateGroq?: SimulationCoordinatorDependencies['simulateGroq'];
   readonly heartbeatExecution?: SimulationCoordinatorDependencies['heartbeatExecution'];
 }) {
+  let executionCounter = 0;
   const records = new Map<string, SimulationRecord>();
   const messages: RuntimeMessage[] = [];
   const finishRequest = vi.fn(async () => undefined);
@@ -85,7 +87,7 @@ function createHarness(options?: {
     send: (message) => messages.push(message),
     delay: options?.delay ?? (async () => undefined),
     now: () => '2026-12-05T00:00:02.000Z',
-    createExecutionId: () => 'execution-1',
+    createExecutionId: () => `execution-${++executionCounter}`,
   });
 
   return { coordinator, records, messages, finishRequest, insert, update, simulate };
@@ -148,6 +150,59 @@ describe('SimulationCoordinator', () => {
       type: RUNTIME_INTENTS.commandAccepted,
       executionId: 'execution-1',
     });
+  });
+
+  it('preserves a failed Groq trace and starts a separate local fallback execution', async () => {
+    const simulateGroq: NonNullable<SimulationCoordinatorDependencies['simulateGroq']> = async (
+      _input,
+      _config,
+      executionId,
+      _signal,
+      onEvent,
+    ) => {
+      await onEvent({
+        id: `${executionId}:evt:0`,
+        executionId,
+        sequence: 0,
+        timestamp: '2026-12-05T00:00:01.000Z',
+        type: 'input',
+        payload: { text: 'test input', source: 'groq' },
+      });
+      throw new GroqProviderUnavailableError('Groq rate limit reached.');
+    };
+    const harness = createHarness({ simulateGroq });
+
+    await harness.coordinator.handle(startCommand({ provider: 'groq' }));
+
+    expect(harness.records.get('execution-1')?.execution).toMatchObject({
+      status: 'failed',
+      provider: 'groq',
+    });
+    expect(harness.records.get('execution-1')?.events.at(-1)).toMatchObject({
+      type: 'error',
+      payload: { code: 'WORKER_EXECUTION_FAILED' },
+    });
+    expect(harness.records.get('execution-2')?.execution).toMatchObject({
+      status: 'completed',
+      provider: 'local_simulation',
+      isSimulated: true,
+      fallbackFromExecutionId: 'execution-1',
+      fallbackReason: 'Groq rate limit reached.',
+    });
+    expect(harness.messages).toContainEqual({
+      type: RUNTIME_INTENTS.providerFallback,
+      failedExecutionId: 'execution-1',
+      fallbackExecutionId: 'execution-2',
+      reason: 'Groq rate limit reached.',
+    });
+    expect(harness.messages.at(-1)).toMatchObject({
+      type: RUNTIME_INTENTS.commandAccepted,
+      executionId: 'execution-2',
+    });
+    expect(harness.finishRequest).toHaveBeenCalledWith(
+      'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      'completed',
+    );
   });
 
   it('persists Groq inference events incrementally and records the resolved model', async () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import {
@@ -31,11 +31,10 @@ import {
 } from '@/components/ui/select';
 import { compareEvaluations, compareTraces } from '@/comparison/compare';
 import { useExecutionRecords } from '@/hooks/use-execution-records';
+import { useEvaluationSuites } from '@/features/evaluations/hooks/use-evaluation-suites';
 import type { SimulationRecord } from '@/runtime/contracts';
 import type { EvaluationSuite, Execution, TraceEvent } from '@/domain/model';
-import { initialEvaluationSuites } from '@/evaluation/suites';
 import { evaluateExecution } from '@/evaluation/evaluate';
-import { listWorkspaceRecords } from '@/persistence/workspace';
 import {
   EVENT_PRESENTATION,
   TOOL_PRESENTATION,
@@ -91,43 +90,11 @@ function assertionLabel(assertion: EvaluationSuite['assertions'][number]): strin
 }
 
 export function VersionComparison() {
-  const [suites, setSuites] = useState<readonly EvaluationSuite[]>(initialEvaluationSuites);
-  const [suiteKey, setSuiteKey] = useState(
-    `${initialEvaluationSuites[0].id}:v${initialEvaluationSuites[0].version}`,
-  );
+  const { suites, error: suiteLoadError } = useEvaluationSuites();
+  const [suiteKey, setSuiteKey] = useState('');
   const { records, error: executionLoadError } = useExecutionRecords();
   const [selectedBaselineId, setSelectedBaselineId] = useState('');
   const [selectedCandidateId, setSelectedCandidateId] = useState('');
-  const [suiteLoadError, setSuiteLoadError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    listWorkspaceRecords<{ id: string; suite: EvaluationSuite }>('evaluationSuites')
-      .then((storedSuites) => {
-        if (cancelled) return;
-
-        const suiteMap = new Map(
-          [...initialEvaluationSuites, ...storedSuites.map((item) => item.suite)].map((item) => [
-            `${item.id}:v${item.version}`,
-            item,
-          ]),
-        );
-
-        setSuites([...suiteMap.values()]);
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) {
-          setSuiteLoadError(
-            cause instanceof Error ? cause.message : 'Unable to load evaluation suites.',
-          );
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const suite = suites.find((item) => `${item.id}:v${item.version}` === suiteKey) ?? suites[0];
   const eligibleRecords = records.filter(
@@ -281,7 +248,10 @@ export function VersionComparison() {
             <CardContent>
               <Field className="sm:max-w-md">
                 <FieldLabel htmlFor="comparison-suite">Suite</FieldLabel>
-                <Select value={suiteKey} onValueChange={setSuiteKey}>
+                <Select
+                  value={suiteKey || (suites[0] ? `${suites[0].id}:v${suites[0].version}` : '')}
+                  onValueChange={setSuiteKey}
+                >
                   <SelectTrigger id="comparison-suite">
                     <SelectValue />
                   </SelectTrigger>

@@ -1,11 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { EvaluationResult, EvaluationSuite } from '@/domain/model';
 import { addWorkspaceRecord, listWorkspaceRecords } from '@/persistence/workspace';
-import { initialEvaluationSuites } from '@/evaluation/suites';
+import { useEvaluationSuites } from './use-evaluation-suites';
 
-interface StoredEvaluationSuite {
-  readonly id: string;
-  readonly suite: EvaluationSuite;
+function mergeEvaluationResults(
+  storedResults: readonly EvaluationResult[],
+  currentResults: readonly EvaluationResult[],
+): EvaluationResult[] {
+  const results = new Map<string, EvaluationResult>();
+
+  for (const result of storedResults) {
+    results.set(result.id, result);
+  }
+
+  for (const result of currentResults) {
+    results.set(result.id, result);
+  }
+
+  return [...results.values()].sort(
+    (left, right) => Date.parse(right.evaluatedAt) - Date.parse(left.evaluatedAt),
+  );
 }
 
 interface EvaluationWorkspace {
@@ -17,40 +31,24 @@ interface EvaluationWorkspace {
 }
 
 export function useEvaluationWorkspace(): EvaluationWorkspace {
-  const [suites, setSuites] = useState<readonly EvaluationSuite[]>(initialEvaluationSuites);
+  const { suites, error: suiteError, saveSuite } = useEvaluationSuites();
   const [results, setResults] = useState<readonly EvaluationResult[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [resultsError, setResultsError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
 
-    Promise.all([
-      listWorkspaceRecords<StoredEvaluationSuite>('evaluationSuites'),
-      listWorkspaceRecords<EvaluationResult>('evaluationResults'),
-    ])
-      .then(([storedSuites, storedResults]) => {
-        if (cancelled) return;
-
-        if (storedSuites.length > 0) {
-          const suiteMap = new Map(
-            [...initialEvaluationSuites, ...storedSuites.map((item) => item.suite)].map((suite) => [
-              `${suite.id}:v${suite.version}`,
-              suite,
-            ]),
-          );
-
-          setSuites([...suiteMap.values()]);
+    listWorkspaceRecords<EvaluationResult>('evaluationResults')
+      .then((storedResults) => {
+        if (!cancelled) {
+          setResults((current) => mergeEvaluationResults(storedResults, current));
         }
-
-        setResults(
-          [...storedResults].sort(
-            (left, right) => Date.parse(right.evaluatedAt) - Date.parse(left.evaluatedAt),
-          ),
-        );
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : 'Unable to load the local workspace.');
+          setResultsError(
+            cause instanceof Error ? cause.message : 'Unable to load the local workspace.',
+          );
         }
       });
 
@@ -59,18 +57,10 @@ export function useEvaluationWorkspace(): EvaluationWorkspace {
     };
   }, []);
 
-  const saveSuite = useCallback(async (suite: EvaluationSuite): Promise<void> => {
-    await addWorkspaceRecord('evaluationSuites', {
-      id: `${suite.id}:v${suite.version}`,
-      suite,
-    });
-    setSuites((current) => [...current, suite]);
-  }, []);
-
   const saveResult = useCallback(async (result: EvaluationResult): Promise<void> => {
     await addWorkspaceRecord('evaluationResults', result);
     setResults((current) => [result, ...current]);
   }, []);
 
-  return { suites, results, error, saveSuite, saveResult };
+  return { suites, results, error: suiteError ?? resultsError, saveSuite, saveResult };
 }

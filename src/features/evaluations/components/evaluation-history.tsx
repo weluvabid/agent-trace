@@ -260,7 +260,7 @@ export function EvaluationHistory({ results, onInspect }: EvaluationHistoryProps
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="space-y-2">
-          <div className="grid min-w-0 gap-2 xl:grid-cols-[minmax(16rem,0.85fr)_minmax(13rem,0.7fr)_minmax(16rem,1fr)_auto] xl:items-center">
+          <div className="grid min-w-0 gap-2 xl:grid-cols-[minmax(16rem,0.85fr)_minmax(13rem,0.7fr)_minmax(16rem,1fr)_auto] items-center">
             <div className="relative min-w-0">
               <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
               <Input

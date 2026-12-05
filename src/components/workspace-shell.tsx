@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { WorkspaceRuntimeProvider } from '@/components/workspace-runtime-provider';
 import { EvaluationWorkbench } from '@/components/evaluation-workbench';
@@ -34,6 +34,7 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
@@ -110,9 +111,57 @@ const navigation = [
 
 export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNode }>) {
   const pathname = usePathname();
-  const dispatchCreate = (action: string): void => {
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const dispatchCreate = useCallback((action: string): void => {
+    setCreateMenuOpen(false);
     window.dispatchEvent(new CustomEvent('agenttrace:create', { detail: action }));
-  };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.repeat || event.isComposing)
+        return;
+
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const isEditing =
+        target?.isContentEditable ||
+        Boolean(
+          target?.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]'),
+        );
+
+      if (createMenuOpen && /^[1-4]$/.test(event.key) && !isEditing) {
+        event.preventDefault();
+        dispatchCreate(
+          (
+            {
+              '1': 'groq-task',
+              '2': 'local-task',
+              '3': 'evaluation',
+              '4': 'suite',
+            } as const
+          )[event.key as '1' | '2' | '3' | '4'],
+        );
+
+        return;
+      }
+
+      if (
+        isEditing ||
+        createMenuOpen ||
+        document.querySelector('[role="dialog"][data-state="open"]')
+      )
+        return;
+
+      if (!createMenuOpen && event.key.toLowerCase() === 'n') {
+        event.preventDefault();
+        setCreateMenuOpen(true);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [createMenuOpen, dispatchCreate]);
 
   return (
     <SidebarProvider>
@@ -138,24 +187,23 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
           <SidebarGroup>
             <SidebarGroupLabel>Workspace</SidebarGroupLabel>
             <SidebarMenu>
-              {navigation.map(({ href, label, icon: Icon }) => (
-                <SidebarMenuItem key={href}>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={
-                      href === '/'
-                        ? pathname === '/' || pathname.startsWith('/executions/')
-                        : pathname === href || pathname.startsWith(href)
-                    }
-                    tooltip={label}
-                  >
-                    <Link href={href}>
-                      <Icon />
-                      <span>{label}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
+              {navigation.map(({ href, label, icon: Icon }) => {
+                const isActive =
+                  href === '/'
+                    ? pathname === '/' || pathname.startsWith('/executions/')
+                    : pathname === href || pathname.startsWith(href);
+
+                return (
+                  <SidebarMenuItem key={href}>
+                    <SidebarMenuButton asChild isActive={isActive} tooltip={label}>
+                      <Link href={href} aria-current={isActive ? 'page' : undefined}>
+                        <Icon aria-hidden="true" />
+                        <span>{label}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
             </SidebarMenu>
           </SidebarGroup>
         </SidebarContent>
@@ -176,10 +224,11 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
           <SidebarTrigger />
           <span className="text-sm font-medium text-foreground">Workspace</span>
           <div className="ml-auto flex items-center gap-2">
-            <DropdownMenu>
+            <DropdownMenu open={createMenuOpen} onOpenChange={setCreateMenuOpen}>
               <DropdownMenuTrigger asChild>
                 <Button
                   aria-label="Open create menu"
+                  aria-keyshortcuts="N"
                   variant="outline"
                   size="sm"
                   className="gap-3 px-3"
@@ -193,9 +242,11 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
                   <DropdownMenuLabel>Executions</DropdownMenuLabel>
                   <DropdownMenuItem onSelect={() => dispatchCreate('groq-task')}>
                     <Bot className="size-4" /> New Groq Agent Task
+                    <DropdownMenuShortcut>1</DropdownMenuShortcut>
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => dispatchCreate('local-task')}>
                     <Cpu className="size-4" /> New Local Agent Task
+                    <DropdownMenuShortcut>2</DropdownMenuShortcut>
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
@@ -203,9 +254,11 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
                   <DropdownMenuLabel>Evaluations</DropdownMenuLabel>
                   <DropdownMenuItem onSelect={() => dispatchCreate('evaluation')}>
                     <ClipboardCheck className="size-4" /> New Evaluation
+                    <DropdownMenuShortcut>3</DropdownMenuShortcut>
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => dispatchCreate('suite')}>
                     <ListChecks className="size-4" /> New Evaluation Suite
+                    <DropdownMenuShortcut>4</DropdownMenuShortcut>
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
               </DropdownMenuContent>
@@ -221,41 +274,83 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
                   <CircleHelp className="size-4" />
                 </Button>
               </DialogTrigger>
-              <DialogContent className="max-w-2xl">
+              <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
                 <DialogHeader>
-                  <DialogTitle>How to read an execution</DialogTitle>
+                  <DialogTitle>Keyboard shortcuts and execution guide</DialogTitle>
                   <DialogDescription>
-                    Understand the lifecycle and evidence recorded for each agent attempt.
+                    Navigate AgentTrace and understand the evidence recorded for each agent attempt.
                   </DialogDescription>
                 </DialogHeader>
-                <div className="grid gap-4 text-sm sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <h3 className="font-medium">Status</h3>
-                    <p className="text-muted-foreground">
-                      Where the run is in its lifecycle: queued, running, waiting for approval,
-                      completed, cancelled or failed.
-                    </p>
+                <section aria-labelledby="keyboard-shortcuts-title" className="space-y-3">
+                  <h3 id="keyboard-shortcuts-title" className="text-sm font-semibold">
+                    Keyboard shortcuts
+                  </h3>
+                  <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-muted-foreground">Open creation menu</dt>
+                      <dd>
+                        <kbd className="rounded border bg-muted px-2 py-1 font-mono text-xs">N</kbd>
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-muted-foreground">Choose an action</dt>
+                      <dd>
+                        <kbd className="rounded border bg-muted px-2 py-1 font-mono text-xs">
+                          1–4
+                        </kbd>
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-muted-foreground">Close dialog or menu</dt>
+                      <dd>
+                        <kbd className="rounded border bg-muted px-2 py-1 font-mono text-xs">
+                          Esc
+                        </kbd>
+                      </dd>
+                    </div>
+                  </dl>
+                  <p className="text-xs text-muted-foreground">
+                    Press N, then 1–4 to open a creation dialog. Use the arrow keys and Enter to
+                    navigate the menu instead. Shortcuts are inactive while typing in a field.
+                  </p>
+                </section>
+                <div className="border-t" />
+                <section aria-labelledby="execution-guide-title" className="space-y-3">
+                  <h3 id="execution-guide-title" className="text-sm font-semibold">
+                    How to read an execution
+                  </h3>
+                  <p className="text-sm text-muted-foreground">
+                    Understand the lifecycle and evidence recorded for each agent attempt.
+                  </p>
+                  <div className="grid gap-4 text-sm sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <h4 className="font-medium">Status</h4>
+                      <p className="text-muted-foreground">
+                        Where the run is in its lifecycle: queued, running, waiting for approval,
+                        completed, cancelled or failed.
+                      </p>
+                    </div>
+                    <div className="space-y-1">
+                      <h4 className="font-medium">Duration</h4>
+                      <p className="text-muted-foreground">
+                        Elapsed time for a finished run. Active runs show their current state.
+                      </p>
+                    </div>
+                    <div className="space-y-1">
+                      <h4 className="font-medium">Tools and events</h4>
+                      <p className="text-muted-foreground">
+                        Tool calls are requested actions. Trace events record inputs, decisions,
+                        approvals and results.
+                      </p>
+                    </div>
+                    <div className="space-y-1">
+                      <h4 className="font-medium">Outcome</h4>
+                      <p className="text-muted-foreground">
+                        The final output explains how the run ended or what it is waiting for.
+                      </p>
+                    </div>
                   </div>
-                  <div className="space-y-1">
-                    <h3 className="font-medium">Duration</h3>
-                    <p className="text-muted-foreground">
-                      Elapsed time for a finished run. Active runs show their current state.
-                    </p>
-                  </div>
-                  <div className="space-y-1">
-                    <h3 className="font-medium">Tools and events</h3>
-                    <p className="text-muted-foreground">
-                      Tool calls are requested actions. Trace events record inputs, decisions,
-                      approvals and results.
-                    </p>
-                  </div>
-                  <div className="space-y-1">
-                    <h3 className="font-medium">Outcome</h3>
-                    <p className="text-muted-foreground">
-                      The final output explains how the run ended or what it is waiting for.
-                    </p>
-                  </div>
-                </div>
+                </section>
               </DialogContent>
             </Dialog>
           </div>

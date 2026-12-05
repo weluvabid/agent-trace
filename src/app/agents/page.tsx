@@ -519,7 +519,7 @@ export default function AgentsPage() {
                 </p>
               </div>
 
-              <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(16rem,0.85fr)_minmax(16rem,1fr)]">
+              <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(16rem,0.85fr)_minmax(16rem,1fr)] sm:items-center">
                 <div className="relative min-w-0">
                   <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                   <Input

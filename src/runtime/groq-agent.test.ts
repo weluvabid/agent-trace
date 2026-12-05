@@ -134,3 +134,68 @@ describe('Groq agent runtime', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Groq human approval', () => {
+  it('pauses for an approval decision and records the resolution result', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          message: {
+            content: null,
+            tool_calls: [
+              {
+                id: 'approval-call',
+                type: 'function',
+                function: {
+                  name: 'request_human_approval',
+                  arguments: JSON.stringify({
+                    reason: 'Refund requested',
+                    requestedAction: 'Issue a credit',
+                  }),
+                },
+              },
+            ],
+          },
+          usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          message: { content: 'The request was approved and the refund can proceed.' },
+          usage: { promptTokens: 20, completionTokens: 8, totalTokens: 28 },
+        }),
+      );
+    const events: { type: string; payload: unknown }[] = [];
+    const requestApproval = vi.fn(async () => true);
+
+    await executeGroqAgent({
+      input: 'Review this refund and request approval before issuing credit.',
+      config: { ...DEFAULT_SIMULATION_CONFIG, maxSteps: 4 },
+      executionId: 'execution-groq-approval',
+      signal: new AbortController().signal,
+      fetcher,
+      requestApproval,
+      onEvent: async (event) => {
+        events.push(event);
+      },
+    });
+
+    expect(requestApproval).toHaveBeenCalledWith({
+      reason: 'Refund requested',
+      requestedAction: 'Issue a credit',
+    });
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'tool_call' }),
+        expect.objectContaining({
+          type: 'tool_result',
+          payload: expect.objectContaining({ approved: true }),
+        }),
+      ]),
+    );
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+});

@@ -50,6 +50,9 @@ export interface Execution {
   readonly isSimulated: boolean;
   readonly provider?: ExecutionProvider;
   readonly model?: string;
+  readonly promptVersion?: string;
+  readonly toolDefinitionVersion?: string;
+  readonly providerConfigHash?: string;
 }
 
 export interface TraceEvent<TPayload = unknown> {
@@ -125,6 +128,11 @@ export interface EvaluationResult {
   readonly durationMs?: number;
   readonly configHash?: string;
   readonly algorithmVersion?: string;
+  readonly provider?: ExecutionProvider;
+  readonly model?: string;
+  readonly promptVersion?: string;
+  readonly toolDefinitionVersion?: string;
+  readonly providerConfigHash?: string;
   /** Stable fingerprint and immutable input snapshots for reproducibility. */
   readonly traceFingerprint?: string;
   readonly suiteSnapshot?: EvaluationSuite;

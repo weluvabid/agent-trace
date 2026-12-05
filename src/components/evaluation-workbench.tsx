@@ -134,6 +134,11 @@ export function EvaluationWorkbench() {
         executionCompletedAt: scenario.execution.completedAt,
         configHash: storedRecord.configHash,
         algorithmVersion: storedRecord.algorithmVersion,
+        provider: scenario.execution.provider,
+        model: scenario.execution.model,
+        promptVersion: scenario.execution.promptVersion,
+        toolDefinitionVersion: scenario.execution.toolDefinitionVersion,
+        providerConfigHash: scenario.execution.providerConfigHash,
       },
     );
 

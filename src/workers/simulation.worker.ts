@@ -37,8 +37,8 @@ const coordinator = new SimulationCoordinator({
   withExecutionLock,
   putWorkspaceRecord,
   simulate: simulateExecution,
-  simulateGroq: (input, config, executionId, signal, onEvent) =>
-    executeGroqAgent({ input, config, executionId, signal, onEvent }),
+  simulateGroq: (input, config, executionId, signal, onEvent, requestApproval) =>
+    executeGroqAgent({ input, config, executionId, signal, onEvent, requestApproval }),
   send: post,
   delay: (milliseconds): Promise<void> =>
     new Promise<void>((resolve) => scope.setTimeout(resolve, milliseconds)),

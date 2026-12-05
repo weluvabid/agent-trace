@@ -4,6 +4,7 @@ import type {
   AssertionResult,
   EvaluationResult,
   EvaluationSuite,
+  ExecutionProvider,
   ExecutionStatus,
   TraceEvent,
 } from '../domain/model';
@@ -15,6 +16,11 @@ export interface EvaluationContext {
   readonly executionCompletedAt?: string;
   readonly configHash?: string;
   readonly algorithmVersion?: string;
+  readonly provider?: ExecutionProvider;
+  readonly model?: string;
+  readonly promptVersion?: string;
+  readonly toolDefinitionVersion?: string;
+  readonly providerConfigHash?: string;
 }
 
 export const EVALUATOR_VERSION = 'deterministic-v1';
@@ -271,6 +277,13 @@ export function evaluateExecution(
     durationMs,
     ...(context.configHash ? { configHash: context.configHash } : {}),
     ...(context.algorithmVersion ? { algorithmVersion: context.algorithmVersion } : {}),
+    ...(context.provider ? { provider: context.provider } : {}),
+    ...(context.model ? { model: context.model } : {}),
+    ...(context.promptVersion ? { promptVersion: context.promptVersion } : {}),
+    ...(context.toolDefinitionVersion
+      ? { toolDefinitionVersion: context.toolDefinitionVersion }
+      : {}),
+    ...(context.providerConfigHash ? { providerConfigHash: context.providerConfigHash } : {}),
     traceFingerprint: fingerprintTrace(traceSnapshot),
     suiteSnapshot,
     traceSnapshot,

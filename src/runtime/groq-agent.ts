@@ -50,6 +50,10 @@ export interface GroqAgentOptions {
   readonly onEvent: (event: TraceEvent) => Promise<void>;
   readonly fetcher?: typeof fetch;
   readonly now?: () => string;
+  readonly requestApproval?: (details: {
+    reason: string;
+    requestedAction: string;
+  }) => Promise<boolean>;
 }
 
 const SYSTEM_PROMPT = [
@@ -62,7 +66,12 @@ const SYSTEM_PROMPT = [
 ].join(' ');
 
 function hashConfig(config: SimulationConfig): string {
-  const input = JSON.stringify({ provider: 'groq', config });
+  const input = JSON.stringify({
+    provider: 'groq',
+    config,
+    promptVersion: 'refund-research-v1',
+    toolDefinitionVersion: 'local-tools-v2',
+  });
   let hash = 2166136261;
 
   for (let index = 0; index < input.length; index += 1) {
@@ -86,11 +95,14 @@ export function createGroqExecution(
   return {
     execution: {
       id: executionId,
-      agentVersionId: 'agent_groq_v1',
+      agentVersionId: `agent_groq_${hashConfig(config)}`,
       status: 'running',
       startedAt,
       isSimulated: false,
       provider: 'groq',
+      promptVersion: 'refund-research-v1',
+      toolDefinitionVersion: 'local-tools-v2',
+      providerConfigHash: hashConfig(config),
     },
     seed: config.seed,
     algorithmVersion: 'groq-agent-v1',
@@ -212,7 +224,10 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
           decisionLatencyMs: durationMs,
         });
 
-        const result = executeSimulatedTool(call.function.name, args, random);
+        const result =
+          call.function.name === 'request_human_approval'
+            ? await requestHumanApproval(args, options.requestApproval)
+            : executeSimulatedTool(call.function.name, args, random);
 
         toolCalls += 1;
         await emit('tool_result', {
@@ -290,4 +305,33 @@ function isCompletionResponse(value: unknown): value is GroqCompletionResponse {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function requestHumanApproval(
+  args: Record<string, unknown>,
+  requestApproval: GroqAgentOptions['requestApproval'],
+): Promise<{ readonly tool: string; readonly output: Readonly<Record<string, unknown>> }> {
+  if (
+    typeof args.reason !== 'string' ||
+    !args.reason.trim() ||
+    args.reason.length > 500 ||
+    typeof args.requestedAction !== 'string' ||
+    !args.requestedAction.trim() ||
+    args.requestedAction.length > 500 ||
+    Object.keys(args).some((key) => key !== 'reason' && key !== 'requestedAction')
+  ) {
+    throw new Error('Groq returned invalid arguments for request_human_approval.');
+  }
+
+  if (!requestApproval) throw new Error('Human approval is unavailable in this runtime.');
+
+  return {
+    tool: 'request_human_approval',
+    output: {
+      approved: await requestApproval({
+        reason: args.reason,
+        requestedAction: args.requestedAction,
+      }),
+    },
+  };
 }

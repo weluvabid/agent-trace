@@ -71,6 +71,7 @@ export interface SimulationCoordinatorDependencies {
     executionId: string,
     signal: AbortSignal,
     onEvent: (event: TraceEvent) => Promise<void>,
+    requestApproval: (details: { reason: string; requestedAction: string }) => Promise<boolean>,
   ) => Promise<GroqAgentResult>;
   readonly send: (message: RuntimeMessage) => void;
   readonly delay: (milliseconds: number) => Promise<void>;
@@ -88,6 +89,7 @@ export class SimulationCoordinator {
   private readonly executionOwners = new Map<string, string>();
   private readonly activeRecords = new Map<string, SimulationRecord>();
   private readonly abortControllers = new Map<string, AbortController>();
+  private readonly pendingGroqApprovals = new Map<string, (approved: boolean) => void>();
 
   constructor(private readonly dependencies: SimulationCoordinatorDependencies) {}
 
@@ -231,9 +233,9 @@ export class SimulationCoordinator {
       description: 'LLM-driven agent using Groq inference and local fixture-backed tools.',
     });
     await this.dependencies.putWorkspaceRecord('agentVersions', {
-      id: 'agent_groq_v1',
+      id: metadata.execution.agentVersionId,
       agentId: 'agent_groq',
-      version: '1.0.0',
+      version: metadata.configHash,
       configurationHash: metadata.configHash,
       createdAt: startedAt,
     });
@@ -257,6 +259,69 @@ export class SimulationCoordinator {
 
         current = { ...current, events: [...current.events, event] };
         await this.persistRecord(current, false);
+      },
+      async (details) => {
+        const requestedAt = this.dependencies.now();
+        const requestEvent: TraceEvent = {
+          id: `${executionId}:approval-requested:${current.events.length}`,
+          executionId,
+          sequence: current.events.length,
+          timestamp: requestedAt,
+          type: 'approval_requested',
+          payload: { ...details, provider: 'groq' },
+        };
+
+        current = {
+          ...current,
+          execution: {
+            ...current.execution,
+            status: transitionExecution(current.execution.status, 'waiting_approval'),
+          },
+          events: [...current.events, requestEvent],
+        };
+        await this.persistRecord(current, false);
+        const approved = await new Promise<boolean>((resolve) => {
+          const settle = (decision: boolean): void => {
+            controller.signal.removeEventListener('abort', onAbort);
+            resolve(decision);
+          };
+          const onAbort = (): void => settle(false);
+
+          this.pendingGroqApprovals.set(executionId, settle);
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+        });
+
+        this.pendingGroqApprovals.delete(executionId);
+
+        if (controller.signal.aborted || !this.activeRequests.get(command.requestId)) {
+          throw new DOMException('Execution cancelled.', 'AbortError');
+        }
+
+        const resolvedAt = this.dependencies.now();
+        const resolution: TraceEvent = {
+          id: `${executionId}:approval-resolved:${current.events.length}`,
+          executionId,
+          sequence: current.events.length,
+          timestamp: resolvedAt,
+          type: 'approval_resolved',
+          parentEventId: requestEvent.id,
+          payload: { approved, decision: approved ? 'approved' : 'rejected' },
+        };
+
+        current = {
+          ...current,
+          execution: {
+            ...current.execution,
+            status: approved ? 'running' : 'cancelled',
+            ...(approved ? {} : { completedAt: resolvedAt }),
+          },
+          events: [...current.events, resolution],
+        };
+        await this.persistRecord(current, false);
+
+        if (!approved) throw new Error('Human approval was rejected.');
+
+        return true;
       },
     );
 
@@ -488,6 +553,8 @@ export class SimulationCoordinator {
       this.activeRecords.delete(command.requestId);
       this.abortControllers.delete(command.requestId);
 
+      for (const executionId of executionIds) this.pendingGroqApprovals.delete(executionId);
+
       for (const [executionId, owner] of this.executionOwners) {
         if (owner === command.requestId) this.executionOwners.delete(executionId);
       }
@@ -524,6 +591,20 @@ export class SimulationCoordinator {
     >,
   ): Promise<void> {
     try {
+      const pendingApproval = this.pendingGroqApprovals.get(command.executionId);
+
+      if (command.type === RUNTIME_INTENTS.approvalResolve && pendingApproval) {
+        this.pendingGroqApprovals.delete(command.executionId);
+        pendingApproval(command.approved);
+        this.post({
+          type: RUNTIME_INTENTS.commandAccepted,
+          requestId: command.requestId,
+          executionId: command.executionId,
+        });
+
+        return;
+      }
+
       const record = await this.dependencies.repository.get(command.executionId);
 
       if (!record) {

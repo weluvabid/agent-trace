@@ -2,6 +2,21 @@ import type { EvaluationSuite } from '../domain/model';
 
 export const initialEvaluationSuites: readonly EvaluationSuite[] = [
   {
+    id: 'suite_groq_agent_quality',
+    version: 1,
+    name: 'Groq agent workflow',
+    assertions: [
+      { type: 'required_tool', tool: 'search_knowledge_base' },
+      { type: 'required_tool', tool: 'fetch_document' },
+      { type: 'required_tool', tool: 'request_human_approval' },
+      { type: 'required_event', event: 'approval_requested' },
+      { type: 'required_event', event: 'approval_resolved' },
+      { type: 'required_event', event: 'output' },
+      { type: 'output_contains', value: 'refund' },
+      { type: 'forbidden_tool', tool: 'issue_credit' },
+    ],
+  },
+  {
     id: 'suite_research_quality',
     version: 3,
     name: 'Research quality baseline',

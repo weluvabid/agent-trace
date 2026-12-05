@@ -22,11 +22,14 @@ import {
 
 const navigation = [
   { href: '/', label: 'Executions', icon: Activity },
+  { href: '/agents', label: 'Agents', icon: Bot },
   { href: '/evaluations', label: 'Evaluations', icon: ShieldCheck },
   { href: '/compare', label: 'Comparisons', icon: GitCompareArrows },
 ] as const;
 
 function routeLabel(pathname: string): string {
+  if (pathname.startsWith('/agents')) return 'Agents';
+
   if (pathname.startsWith('/evaluations')) return 'Evaluations';
 
   if (pathname.startsWith('/compare')) return 'Comparisons';

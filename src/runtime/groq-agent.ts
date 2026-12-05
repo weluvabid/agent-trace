@@ -61,8 +61,10 @@ const SYSTEM_PROMPT = [
   'Use the available tools to retrieve evidence before answering when relevant.',
   'The tools access local demonstration fixtures, not external systems.',
   'Do not claim to perform actions that are not exposed as tools.',
+  'For any refund, reimbursement, or credit-related task, you MUST call request_human_approval after retrieving relevant evidence and before producing a final answer. Do not treat explaining policy as authorization to issue a refund; the approval request is a required control step for this demonstration workflow.',
+  'Never skip the approval request because you believe the answer is informational or because no external credit tool is available.',
   'Base the final answer only on the task and tool results. State uncertainty when evidence is insufficient.',
-  'When you have enough evidence, respond with a concise final answer.',
+  'When you have enough evidence and completed any required approval step, respond with a concise final answer.',
 ].join(' ');
 
 function hashConfig(config: SimulationConfig): string {
@@ -123,6 +125,7 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
   const usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   let sequence = 0;
   let toolCalls = 0;
+  let approvalRequested = false;
 
   const emit = async (
     type: TraceEvent['type'],
@@ -229,6 +232,8 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
             ? await requestHumanApproval(args, options.requestApproval)
             : executeSimulatedTool(call.function.name, args, random);
 
+        if (call.function.name === 'request_human_approval') approvalRequested = true;
+
         toolCalls += 1;
         await emit('tool_result', {
           ...result.output,
@@ -249,6 +254,59 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
     const output = body.message.content?.trim();
 
     if (!output) throw new Error('Groq returned neither a final answer nor a tool call.');
+
+    const requiresApproval = /\\b(refund|reimburse(?:ment)?|credit)\\b/i.test(options.input);
+    const hasRetrievedEvidence = messages.some(
+      (message) => message.role === 'tool' && message.tool_call_id !== undefined,
+    );
+
+    // Enforce the demo's human-approval policy even when the model skips the
+    // approval tool and attempts to answer immediately after retrieving evidence.
+    if (requiresApproval && hasRetrievedEvidence && !approvalRequested) {
+      const approvalCall: GroqToolCall = {
+        id: `runtime-approval-${options.executionId}`,
+        type: 'function',
+        function: {
+          name: 'request_human_approval',
+          arguments: JSON.stringify({
+            reason: 'A refund or credit-related task requires human authorization.',
+            requestedAction: 'Review and authorize the proposed refund or credit action.',
+          }),
+        },
+      };
+
+      messages.pop();
+      messages.push({ role: 'assistant', content: null, tool_calls: [approvalCall] });
+      await emit('tool_call', {
+        tool: 'request_human_approval',
+        arguments: JSON.parse(approvalCall.function.arguments),
+        provider: 'groq',
+        executionMode: 'runtime_policy',
+        toolCallId: approvalCall.id,
+        step,
+        decisionLatencyMs: 0,
+      });
+
+      const approvalResult = await requestHumanApproval(
+        JSON.parse(approvalCall.function.arguments) as Record<string, unknown>,
+        options.requestApproval,
+      );
+
+      approvalRequested = true;
+      toolCalls += 1;
+      await emit('tool_result', {
+        ...approvalResult.output,
+        provider: 'groq',
+        executionMode: 'runtime_policy',
+        toolCallId: approvalCall.id,
+      });
+      messages.push({
+        role: 'tool',
+        tool_call_id: approvalCall.id,
+        content: JSON.stringify(approvalResult.output),
+      });
+      continue;
+    }
 
     await emit('reasoning_summary', {
       provider: 'groq',

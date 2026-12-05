@@ -269,7 +269,12 @@ export class SimulationCoordinator {
           throw new DOMException('Execution cancelled.', 'AbortError');
         }
 
-        current = { ...current, events: [...current.events, event] };
+        const persistedEvent: TraceEvent = {
+          ...event,
+          sequence: current.events.length,
+        };
+
+        current = { ...current, events: [...current.events, persistedEvent] };
         await this.persistRecord(current, false);
       },
       async (details) => {

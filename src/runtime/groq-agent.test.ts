@@ -198,4 +198,89 @@ describe('Groq human approval', () => {
     );
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
+
+  it('enforces human approval when a refund task skips the approval tool', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          message: {
+            content: null,
+            tool_calls: [
+              {
+                id: 'search-call',
+                type: 'function',
+                function: {
+                  name: 'search_knowledge_base',
+                  arguments: JSON.stringify({ query: 'annual refund policy' }),
+                },
+              },
+              {
+                id: 'document-call',
+                type: 'function',
+                function: {
+                  name: 'fetch_document',
+                  arguments: JSON.stringify({ documentId: 'policy-v3' }),
+                },
+              },
+            ],
+          },
+          usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          message: { content: 'The annual plan may qualify for a prorated refund.' },
+          usage: { promptTokens: 130, completionTokens: 18, totalTokens: 148 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          message: { content: 'The policy was reviewed and the approval decision was recorded.' },
+          usage: { promptTokens: 160, completionTokens: 22, totalTokens: 182 },
+        }),
+      );
+    const events: { type: string; payload: unknown }[] = [];
+    const requestApproval = vi.fn(async () => true);
+
+    const result = await executeGroqAgent({
+      input: 'Review the refund request and determine whether a credit can be issued.',
+      config: { ...DEFAULT_SIMULATION_CONFIG, maxSteps: 5 },
+      executionId: 'execution-groq-policy-approval',
+      signal: new AbortController().signal,
+      fetcher,
+      requestApproval,
+      onEvent: async (event) => {
+        events.push(event);
+      },
+    });
+
+    expect(requestApproval).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'tool_call',
+          payload: expect.objectContaining({
+            tool: 'request_human_approval',
+            executionMode: 'runtime_policy',
+          }),
+        }),
+        expect.objectContaining({
+          type: 'tool_result',
+          payload: expect.objectContaining({ approved: true }),
+        }),
+        expect.objectContaining({
+          type: 'output',
+          payload: expect.objectContaining({
+            text: 'The policy was reviewed and the approval decision was recorded.',
+          }),
+        }),
+      ]),
+    );
+    expect(result.toolCalls).toBe(3);
+  });
 });

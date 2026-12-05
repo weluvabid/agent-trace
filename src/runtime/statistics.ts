@@ -1,3 +1,5 @@
+import { getActiveExecutionDuration } from '@/domain/execution-duration';
+import type { TraceEvent } from '@/domain/model';
 export interface PopulationStatistics {
   readonly sampleSize: number;
   readonly completed: number;
@@ -28,13 +30,16 @@ export function percentile(values: readonly number[], quantile: number): number 
 }
 
 export function analysePopulation(
-  records: readonly { execution: { status: string; startedAt: string; completedAt?: string } }[],
+  records: readonly {
+    execution: { status: string; startedAt: string; completedAt?: string };
+    events?: readonly TraceEvent[];
+  }[],
 ): PopulationStatistics {
   const terminalStatuses = new Set(['completed', 'failed', 'cancelled']);
   const durations = records
-    .map(({ execution }) =>
-      terminalStatuses.has(execution.status) && execution.completedAt
-        ? Date.parse(execution.completedAt) - Date.parse(execution.startedAt)
+    .map(({ execution, events = [] }) =>
+      terminalStatuses.has(execution.status)
+        ? getActiveExecutionDuration(execution.startedAt, execution.completedAt, events)
         : undefined,
     )
     .filter(

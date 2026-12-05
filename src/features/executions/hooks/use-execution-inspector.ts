@@ -1,5 +1,7 @@
 'use client';
 
+import { getActiveExecutionDuration } from '@/domain/execution-duration';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WORKSPACE_CHANNEL } from '@/config/channels';
 import { RUNTIME_INTENTS } from '@/config/intents';
@@ -87,9 +89,11 @@ export function useExecutionInspector({
   const currentTrace = useMemo<ReconstructedTrace>(() => reconstructTrace({ events }), [events]);
   const toolCallCount = currentTrace.events.filter((event) => event.type === 'tool_call').length;
   const errorCount = currentTrace.events.filter((event) => event.type === 'error').length;
-  const durationMs = execution.completedAt
-    ? Date.parse(execution.completedAt) - Date.parse(execution.startedAt)
-    : undefined;
+  const durationMs = getActiveExecutionDuration(
+    execution.startedAt,
+    execution.completedAt,
+    currentTrace.events,
+  );
   const hasApprovalRequest = currentTrace.events.some(
     (event) => event.type === 'approval_requested',
   );

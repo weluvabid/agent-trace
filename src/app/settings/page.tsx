@@ -102,9 +102,16 @@ export default function SettingsPage() {
     setNotice('Sending cancellation to active execution workers…');
 
     try {
+      const activeRecords = await listSimulationRecords();
+      const executionIds = activeRecords
+        .filter(
+          (record) =>
+            record.execution.status === 'running' || record.execution.status === 'waiting_approval',
+        )
+        .map((record) => record.execution.id);
       const channel = new BroadcastChannel(WORKSPACE_CHANNEL);
 
-      channel.postMessage({ type: 'workspace-stop-active-executions' });
+      channel.postMessage({ type: 'workspace-stop-active-executions', executionIds });
       channel.close();
 
       const deadline = Date.now() + 15_000;

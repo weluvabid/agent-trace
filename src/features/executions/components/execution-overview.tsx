@@ -2,6 +2,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatExecutionStatus } from '@/lib/observability-labels';
+import { CopyButton } from '@/components/copy-button';
 import type { Execution } from '@/domain/model';
 
 interface ExecutionOverviewProps {
@@ -45,6 +46,10 @@ export function ExecutionOverview({
 
   return (
     <>
+      <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border px-3 py-2">
+        <span className="truncate font-mono text-sm text-muted-foreground">{execution.id}</span>
+        <CopyButton value={execution.id} label="Execution ID" />
+      </div>
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {metrics.map(([label, value]) => (
           <Card key={label} className="py-4">

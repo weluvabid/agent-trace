@@ -1,3 +1,4 @@
+import { getActiveExecutionDuration } from '@/domain/execution-duration';
 import { compareEvaluations, compareTraces } from '@/comparison/compare';
 import type { EvaluationComparison, TraceComparison } from '@/comparison/compare';
 import type { EvaluationSuite, Execution, TraceEvent } from '@/domain/model';
@@ -26,14 +27,6 @@ export interface VersionComparisonModel {
   readonly durationIncreased: boolean;
 }
 
-function durationMs(startedAt: string, completedAt?: string): number {
-  if (!completedAt) {
-    return 0;
-  }
-
-  return Math.max(0, Date.parse(completedAt) - Date.parse(startedAt));
-}
-
 function toComparisonRun(record: SimulationRecord): ComparisonRun {
   return {
     agentName: record.execution.provider === 'groq' ? 'Groq research agent' : 'Local simulation',
@@ -52,14 +45,18 @@ export function buildVersionComparison(
 ): VersionComparisonModel {
   const baseline = toComparisonRun(baselineRecord);
   const candidate = toComparisonRun(candidateRecord);
-  const baselineDuration = durationMs(
-    baselineRecord.execution.startedAt,
-    baselineRecord.execution.completedAt,
-  );
-  const candidateDuration = durationMs(
-    candidateRecord.execution.startedAt,
-    candidateRecord.execution.completedAt,
-  );
+  const baselineDuration =
+    getActiveExecutionDuration(
+      baselineRecord.execution.startedAt,
+      baselineRecord.execution.completedAt,
+      baselineRecord.events,
+    ) ?? 0;
+  const candidateDuration =
+    getActiveExecutionDuration(
+      candidateRecord.execution.startedAt,
+      candidateRecord.execution.completedAt,
+      candidateRecord.events,
+    ) ?? 0;
   const traceComparison = compareTraces(
     baselineRecord.events,
     candidateRecord.events,

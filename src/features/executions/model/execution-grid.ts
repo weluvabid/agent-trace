@@ -1,3 +1,4 @@
+import { getActiveExecutionDuration } from '@/domain/execution-duration';
 import type { SimulationRecord } from '@/runtime/contracts';
 
 export interface ExecutionGridRow {
@@ -14,10 +15,11 @@ export interface ExecutionGridRow {
 function durationMs(record: SimulationRecord): number | null {
   if (!record.execution.completedAt) return null;
 
-  const duration =
-    Date.parse(record.execution.completedAt) - Date.parse(record.execution.startedAt);
-
-  return Number.isFinite(duration) && duration >= 0 ? duration : null;
+  return getActiveExecutionDuration(
+    record.execution.startedAt,
+    record.execution.completedAt,
+    record.events,
+  ) ?? null;
 }
 
 function outcomeLabel(record: SimulationRecord): string {

@@ -37,8 +37,8 @@ const coordinator = new SimulationCoordinator({
   withExecutionLock,
   putWorkspaceRecord,
   simulate: simulateExecution,
-  simulateGroq: (input, config, executionId, signal, onEvent, requestApproval) =>
-    executeGroqAgent({ input, config, executionId, signal, onEvent, requestApproval }),
+  simulateGroq: (input, config, executionId, signal, onEvent) =>
+    executeGroqAgent({ input, config, executionId, signal, onEvent }),
   send: post,
   delay: (milliseconds): Promise<void> =>
     new Promise<void>((resolve) => scope.setTimeout(resolve, milliseconds)),
@@ -46,11 +46,19 @@ const coordinator = new SimulationCoordinator({
   createExecutionId: () => `ex_${crypto.randomUUID()}`,
 });
 
-workspaceChannel.addEventListener('message', (event: MessageEvent<{ type?: string }>) => {
-  if (event.data?.type === 'workspace-stop-active-executions') {
-    coordinator.stopAll();
-  }
-});
+workspaceChannel.addEventListener(
+  'message',
+  (event: MessageEvent<{ type?: string; executionIds?: readonly string[] }>) => {
+    if (event.data?.type === 'workspace-stop-active-executions') {
+      void coordinator.stopExecutions(event.data.executionIds ?? []).catch((error: unknown) => {
+        post({
+          type: RUNTIME_INTENTS.runtimeError,
+          message: error instanceof Error ? error.message : 'Unable to stop active executions.',
+        });
+      });
+    }
+  },
+);
 
 scope.onmessage = (event: MessageEvent<RuntimeCommand>) => {
   const parsed = runtimeCommandSchema.safeParse(event.data);

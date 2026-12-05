@@ -71,23 +71,6 @@ const groqTools = [
   {
     type: 'function',
     function: {
-      name: 'request_human_approval',
-      description:
-        'Pause the task and request human approval before a consequential action. Use this before issuing a credit or making an irreversible change.',
-      parameters: {
-        type: 'object',
-        properties: {
-          reason: { type: 'string', minLength: 1, maxLength: 500 },
-          requestedAction: { type: 'string', minLength: 1, maxLength: 500 },
-        },
-        required: ['reason', 'requestedAction'],
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
       name: 'calculate_metric',
       description: 'Calculate a metric using the local sample-data fixture.',
       parameters: {

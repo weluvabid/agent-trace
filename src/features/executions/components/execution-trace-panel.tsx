@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { CollapsibleCard } from '@/components/reui/c-collapsible-4';
+import { CopyButton } from '@/components/copy-button';
 import type { Execution, ReconstructedTrace, TraceEvent } from '@/domain/model';
 import { formatTraceEventType } from '@/lib/observability-labels';
 import { formatTraceTimestamp, getTraceEventSummary } from '@/features/executions/trace-formatters';
@@ -68,7 +69,10 @@ function EventDetails({ event }: { readonly event: TraceEvent }) {
       <div className="mb-3 flex min-w-0 items-center gap-2">
         <CircleDot className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="truncate text-sm font-medium">{formatTraceEventType(event.type)}</span>
-        <span className="ml-auto truncate font-mono text-xs text-muted-foreground">{event.id}</span>
+        <span className="ml-auto flex min-w-0 items-center gap-1">
+          <span className="truncate font-mono text-xs text-muted-foreground">{event.id}</span>
+          <CopyButton value={event.id} label="Event ID" />
+        </span>
       </div>
       <Tabs defaultValue="payload">
         <TabsList className="w-full">
@@ -80,15 +84,25 @@ function EventDetails({ event }: { readonly event: TraceEvent }) {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="payload" className="mt-3">
-          <pre className="max-h-[min(420px,45dvh)] overflow-auto rounded-md border bg-card p-3 text-xs leading-6">
-            <code>{JSON.stringify(event.payload, null, 2)}</code>
-          </pre>
+          <div className="space-y-2">
+            <div className="flex justify-end">
+              <CopyButton value={JSON.stringify(event.payload, null, 2)} label="Payload" />
+            </div>
+            <pre className="max-h-[min(420px,45dvh)] overflow-auto rounded-md border bg-card p-3 text-xs leading-6">
+              <code>{JSON.stringify(event.payload, null, 2)}</code>
+            </pre>
+          </div>
         </TabsContent>
         <TabsContent value="metadata" className="mt-3 space-y-3 text-xs">
           {metadata.map(([label, value]) => (
             <div key={label} className="flex items-start justify-between gap-4">
               <span className="shrink-0 text-muted-foreground">{label}</span>
-              <span className="min-w-0 break-all text-right font-mono">{value}</span>
+              <span className="flex min-w-0 items-center gap-1">
+                <span className="min-w-0 break-all text-right font-mono">{value}</span>
+                {label.endsWith('ID') || (label === 'Parent event' && value !== 'Root event') ? (
+                  <CopyButton value={value} label={label} />
+                ) : null}
+              </span>
             </div>
           ))}
         </TabsContent>

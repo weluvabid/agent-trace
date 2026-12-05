@@ -86,7 +86,11 @@ export function parseToolEvidence(value: string): readonly string[] {
     .map((item) => item.trim())
     .filter(Boolean);
 
-  return names.length > 0 && names.every((name) => name in TOOL_PRESENTATION) ? names : [];
+  const uniqueNames = [...new Set(names)];
+
+  return uniqueNames.length > 0 && uniqueNames.every((name) => Object.hasOwn(TOOL_PRESENTATION, name))
+    ? uniqueNames
+    : [];
 }
 
 export function formatExecutionStatus(status: string): string {

@@ -1,5 +1,7 @@
 'use client';
 
+import { getActiveExecutionDuration } from '@/domain/execution-duration';
+
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useTable, type PaginationState, type SortingState } from '@tanstack/react-table';
@@ -103,7 +105,7 @@ function formatDuration(record: SimulationRecord): string {
 
   if (!completedAt) return 'In progress';
 
-  const duration = Math.max(0, Date.parse(completedAt) - Date.parse(startedAt));
+  const duration = getActiveExecutionDuration(startedAt, completedAt, record.events) ?? 0;
 
   return duration < 1_000 ? `${duration} ms` : `${(duration / 1_000).toFixed(2)} s`;
 }

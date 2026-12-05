@@ -7,7 +7,7 @@ import {
   type PaginationState,
   type SortingState,
 } from '@tanstack/react-table';
-import { Search, ExternalLink } from 'lucide-react';
+import { Search } from 'lucide-react';
 import Link from 'next/link';
 import type { EvaluationResult } from '@/domain/model';
 import { Badge } from '@/components/ui/badge';
@@ -166,7 +166,6 @@ export function EvaluationHistory({ results, onInspect }: EvaluationHistoryProps
             aria-label={`Open execution ${row.original.executionId}`}
           >
             <span className="truncate">{row.original.executionId}</span>
-            <ExternalLink className="size-3 shrink-0" />
           </Link>
         ),
         size: 220,

@@ -1,16 +1,8 @@
 import type { ReactNode } from 'react';
 import { Check, Info, ShieldAlert } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { CopyButton } from '@/components/copy-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { compareEvaluations } from '@/comparison/compare';
 import type { EvaluationSuite, TraceEvent } from '@/domain/model';
@@ -88,12 +80,19 @@ export function RunCard({
               className="grid min-w-0 grid-cols-1 gap-1 py-3 sm:grid-cols-[minmax(8rem,0.7fr)_minmax(0,1.3fr)] sm:items-center sm:gap-4"
             >
               <dt className="text-sm text-muted-foreground">{name}</dt>
-              <dd className="min-w-0 truncate text-sm font-medium" title={value}>
+              <dd className="flex min-w-0 items-center gap-1 text-sm font-medium" title={value}>
+                <span
+                  className={
+                    name === 'Execution' || name === 'Agent identity' || name === 'Configuration'
+                      ? 'min-w-0 truncate font-mono'
+                      : 'min-w-0 truncate'
+                  }
+                >
+                  {value}
+                </span>
                 {name === 'Execution' || name === 'Agent identity' || name === 'Configuration' ? (
-                  <span className="font-mono">{value}</span>
-                ) : (
-                  value
-                )}
+                  <CopyButton value={value} label={name} />
+                ) : null}
               </dd>
             </div>
           ))}
@@ -168,30 +167,24 @@ export function ChangeGroup({
                   {eventInfo ? (
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className="truncate text-xs font-medium">{eventInfo.label}</span>
-                      <span>
-                        <Dialog>
-                          <DialogTrigger asChild>
-                            <button
-                              type="button"
-                              aria-label={`About ${eventInfo.label}`}
-                              className="text-muted-foreground"
-                            >
-                              <Info className="size-4" />
-                            </button>
-                          </DialogTrigger>
-                          <DialogContent>
-                            <DialogHeader>
-                              <DialogTitle>{eventInfo.label}</DialogTitle>
-                              <DialogDescription>{eventInfo.description}</DialogDescription>
-                            </DialogHeader>
-                            <p className="break-all font-mono text-sm">{change.value}</p>
-                          </DialogContent>
-                        </Dialog>
-                      </span>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label={`About ${eventInfo.label}`}
+                            className="inline-flex shrink-0 items-center text-muted-foreground"
+                          >
+                            <Info className="size-4" />
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent className="max-w-[min(90vw,28rem)]">
+                          <p>{eventInfo.description}</p>
+                          <p className="mt-1 font-mono text-xs opacity-75">{change.value}</p>
+                        </TooltipContent>
+                      </Tooltip>
                     </div>
                   ) : toolInfo ? (
-                    <>
-                      <div className="hidden flex-wrap gap-1.5 sm:flex">
+                    <div className="flex flex-wrap gap-1.5">
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Badge variant="outline" className="font-medium">
@@ -203,24 +196,7 @@ export function ChangeGroup({
                             <p className="mt-1 font-mono text-xs opacity-75">{change.value}</p>
                           </TooltipContent>
                         </Tooltip>
-                      </div>
-                      <div className="sm:hidden">
-                        <Dialog>
-                          <DialogTrigger asChild>
-                            <Button type="button" size="sm" variant="outline">
-                              Tool details
-                            </Button>
-                          </DialogTrigger>
-                          <DialogContent>
-                            <DialogHeader>
-                              <DialogTitle>{toolInfo.label}</DialogTitle>
-                              <DialogDescription>{toolInfo.description}</DialogDescription>
-                            </DialogHeader>
-                            <p className="break-all font-mono text-sm">{change.value}</p>
-                          </DialogContent>
-                        </Dialog>
-                      </div>
-                    </>
+                    </div>
                   ) : (
                     <p className="break-all text-xs font-mono">{change.value}</p>
                   )}
@@ -319,7 +295,7 @@ function EvidenceColumn({
       </p>
       {observedTools.length > 0 ? (
         <>
-          <div className="hidden flex-wrap gap-1.5 sm:flex">
+          <div className="flex flex-wrap gap-1.5">
             {observedTools.map((tool) => (
               <Tooltip key={tool}>
                 <TooltipTrigger asChild>
@@ -333,32 +309,6 @@ function EvidenceColumn({
                 </TooltipContent>
               </Tooltip>
             ))}
-          </div>
-          <div className="sm:hidden">
-            <Dialog>
-              <DialogTrigger asChild>
-                <Button type="button" size="sm" variant="outline">
-                  {observedTools.length} {observedTools.length === 1 ? 'tool' : 'tools'} observed
-                </Button>
-              </DialogTrigger>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Observed tools</DialogTitle>
-                  <DialogDescription>Tools recorded in this execution.</DialogDescription>
-                </DialogHeader>
-                <div className="space-y-3">
-                  {observedTools.map((tool) => (
-                    <div key={tool} className="min-w-0 space-y-1">
-                      <p className="text-sm font-medium">{formatToolName(tool)}</p>
-                      <p className="text-sm text-muted-foreground">
-                        {TOOL_PRESENTATION[tool as keyof typeof TOOL_PRESENTATION].description}
-                      </p>
-                      <p className="break-all font-mono text-sm text-muted-foreground">{tool}</p>
-                    </div>
-                  ))}
-                </div>
-              </DialogContent>
-            </Dialog>
           </div>
         </>
       ) : (

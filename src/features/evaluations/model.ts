@@ -1,3 +1,4 @@
+import { getActiveExecutionDuration } from '@/domain/execution-duration';
 import { formatToolName, formatTraceEventType } from '@/lib/observability-labels';
 import type { Assertion, EvaluationResult, ExecutionStatus, TraceEventType } from '@/domain/model';
 import type { ExecutionViewModel } from '@/runtime/contracts';
@@ -82,9 +83,11 @@ export function getExecutionDuration(scenario: ExecutionViewModel): number | und
     return undefined;
   }
 
-  const duration = Date.parse(completedAt) - Date.parse(scenario.execution.startedAt);
-
-  return Number.isFinite(duration) && duration >= 0 ? duration : undefined;
+  return getActiveExecutionDuration(
+    scenario.execution.startedAt,
+    completedAt,
+    scenario.events,
+  );
 }
 
 export function formatEvaluationTimestamp(value: string): string {

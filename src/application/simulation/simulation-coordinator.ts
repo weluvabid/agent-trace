@@ -71,7 +71,6 @@ export interface SimulationCoordinatorDependencies {
     executionId: string,
     signal: AbortSignal,
     onEvent: (event: TraceEvent) => Promise<void>,
-    requestApproval: (details: { reason: string; requestedAction: string }) => Promise<boolean>,
   ) => Promise<GroqAgentResult>;
   readonly send: (message: RuntimeMessage) => void;
   readonly delay: (milliseconds: number) => Promise<void>;
@@ -89,20 +88,53 @@ export class SimulationCoordinator {
   private readonly executionOwners = new Map<string, string>();
   private readonly activeRecords = new Map<string, SimulationRecord>();
   private readonly abortControllers = new Map<string, AbortController>();
-  private readonly pendingGroqApprovals = new Map<string, (approved: boolean) => void>();
 
   constructor(private readonly dependencies: SimulationCoordinatorDependencies) {}
 
-  /** Requests cancellation for every execution owned by this worker. */
-  stopAll(): number {
-    const requestIds = new Set(this.activeRequests.keys());
+  /** Requests cancellation for executions explicitly selected by the workspace user. */
+  async stopExecutions(executionIds: readonly string[]): Promise<void> {
+    for (const executionId of new Set(executionIds)) {
+      const owner = this.executionOwners.get(executionId);
 
-    for (const requestId of requestIds) {
-      this.activeRequests.set(requestId, false);
-      this.abortControllers.get(requestId)?.abort();
+      if (owner) {
+        this.activeRequests.set(owner, false);
+        this.abortControllers.get(owner)?.abort();
+        continue;
+      }
+
+      await this.dependencies.withExecutionLock(executionId, async () => {
+        const record = await this.dependencies.repository.get(executionId);
+
+        if (
+          !record ||
+          (record.execution.status !== 'running' && record.execution.status !== 'waiting_approval')
+        ) {
+          return;
+        }
+
+        const timestamp = this.dependencies.now();
+        const event: TraceEvent = {
+          id: `${executionId}:cancelled-by-user`,
+          executionId,
+          sequence: record.events.length,
+          timestamp,
+          type: 'error',
+          payload: { code: 'SIMULATION_CANCELLED', retryable: false, source: 'workspace_stop' },
+        };
+        const cancelled: SimulationRecord = {
+          ...record,
+          execution: {
+            ...record.execution,
+            status: transitionExecution(record.execution.status, 'cancelled'),
+            completedAt: timestamp,
+          },
+          events: [...record.events, event],
+        };
+
+        await this.dependencies.repository.update(cancelled);
+        this.post({ type: RUNTIME_INTENTS.executionUpdated, record: cancelled });
+      });
     }
-
-    return requestIds.size;
   }
 
   handle(command: RuntimeCommand): Promise<void> {
@@ -154,7 +186,10 @@ export class SimulationCoordinator {
       await this.dependencies.repository.update(persisted, ownerRequestId);
     }
 
-    if (persisted.execution.status === 'running') {
+    if (
+      persisted.execution.status === 'running' ||
+      persisted.execution.status === 'waiting_approval'
+    ) {
       if (ownerRequestId) this.activeRecords.set(ownerRequestId, persisted);
     } else if (ownerRequestId) {
       this.activeRecords.delete(ownerRequestId);
@@ -198,7 +233,12 @@ export class SimulationCoordinator {
   private async cancelInterruptedRecord(requestId: string): Promise<void> {
     const record = this.activeRecords.get(requestId);
 
-    if (!record || record.execution.status !== 'running') return;
+    if (
+      !record ||
+      (record.execution.status !== 'running' && record.execution.status !== 'waiting_approval')
+    ) {
+      return;
+    }
 
     const completedAt = this.dependencies.now();
     const event = {
@@ -276,69 +316,6 @@ export class SimulationCoordinator {
 
         current = { ...current, events: [...current.events, persistedEvent] };
         await this.persistRecord(current, false);
-      },
-      async (details) => {
-        const requestedAt = this.dependencies.now();
-        const requestEvent: TraceEvent = {
-          id: `${executionId}:approval-requested:${current.events.length}`,
-          executionId,
-          sequence: current.events.length,
-          timestamp: requestedAt,
-          type: 'approval_requested',
-          payload: { ...details, provider: 'groq' },
-        };
-
-        current = {
-          ...current,
-          execution: {
-            ...current.execution,
-            status: transitionExecution(current.execution.status, 'waiting_approval'),
-          },
-          events: [...current.events, requestEvent],
-        };
-        await this.persistRecord(current, false);
-        const approved = await new Promise<boolean>((resolve) => {
-          const settle = (decision: boolean): void => {
-            controller.signal.removeEventListener('abort', onAbort);
-            resolve(decision);
-          };
-          const onAbort = (): void => settle(false);
-
-          this.pendingGroqApprovals.set(executionId, settle);
-          controller.signal.addEventListener('abort', onAbort, { once: true });
-        });
-
-        this.pendingGroqApprovals.delete(executionId);
-
-        if (controller.signal.aborted || !this.activeRequests.get(command.requestId)) {
-          throw new DOMException('Execution cancelled.', 'AbortError');
-        }
-
-        const resolvedAt = this.dependencies.now();
-        const resolution: TraceEvent = {
-          id: `${executionId}:approval-resolved:${current.events.length}`,
-          executionId,
-          sequence: current.events.length,
-          timestamp: resolvedAt,
-          type: 'approval_resolved',
-          parentEventId: requestEvent.id,
-          payload: { approved, decision: approved ? 'approved' : 'rejected' },
-        };
-
-        current = {
-          ...current,
-          execution: {
-            ...current.execution,
-            status: approved ? 'running' : 'cancelled',
-            ...(approved ? {} : { completedAt: resolvedAt }),
-          },
-          events: [...current.events, resolution],
-        };
-        await this.persistRecord(current, false);
-
-        if (!approved) throw new Error('Human approval was rejected.');
-
-        return true;
       },
     );
 
@@ -570,7 +547,6 @@ export class SimulationCoordinator {
       this.activeRecords.delete(command.requestId);
       this.abortControllers.delete(command.requestId);
 
-      for (const executionId of executionIds) this.pendingGroqApprovals.delete(executionId);
 
       for (const [executionId, owner] of this.executionOwners) {
         if (owner === command.requestId) this.executionOwners.delete(executionId);
@@ -608,28 +584,14 @@ export class SimulationCoordinator {
     >,
   ): Promise<void> {
     try {
-      const pendingApproval = this.pendingGroqApprovals.get(command.executionId);
-
-      if (command.type === RUNTIME_INTENTS.approvalResolve && pendingApproval) {
-        this.pendingGroqApprovals.delete(command.executionId);
-        pendingApproval(command.approved);
-        this.post({
-          type: RUNTIME_INTENTS.commandAccepted,
-          requestId: command.requestId,
-          executionId: command.executionId,
-        });
-
-        return;
-      }
-
       const record = await this.dependencies.repository.get(command.executionId);
 
       if (!record) {
         throw new Error(`Execution "${command.executionId}" was not found.`);
       }
 
-      // Groq resumes automatically inside the original worker continuation after
-      // approval. Ignore stale/manual resume commands instead of mutating its record.
+      // Groq currently exposes no approval-gated action. A manual resume command
+      // must not fabricate a successful result for a provider execution.
       if (
         command.type === RUNTIME_INTENTS.simulationResume &&
         record.execution.provider === 'groq'

@@ -48,7 +48,6 @@ describe('Groq agent runtime', () => {
       signal: new AbortController().signal,
       fetcher,
       now: () => '2026-12-05T00:00:00.000Z',
-      requestApproval: async () => true,
       onEvent: async (event) => {
         events.push(event);
       },
@@ -220,7 +219,6 @@ describe('Groq agent runtime', () => {
       executionId: 'execution-groq-semantic-search-guard',
       signal: new AbortController().signal,
       fetcher,
-      requestApproval: async () => true,
       onEvent: async (event) => {
         events.push(event);
       },
@@ -238,152 +236,56 @@ describe('Groq agent runtime', () => {
   });
 });
 
-describe('Groq human approval', () => {
-  it('pauses for an approval decision and records the resolution result', async () => {
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(
-        completion({
-          model: 'test-model',
-          message: {
-            content: null,
-            tool_calls: [
-              {
-                id: 'approval-call',
-                type: 'function',
-                function: {
-                  name: 'request_human_approval',
-                  arguments: JSON.stringify({
-                    reason: 'Refund requested',
-                    requestedAction: 'Issue a credit',
-                  }),
-                },
-              },
-            ],
-          },
-          usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
-        }),
-      )
-      .mockResolvedValueOnce(
-        completion({
-          model: 'test-model',
-          message: { content: 'The request was approved and the refund can proceed.' },
-          usage: { promptTokens: 20, completionTokens: 8, totalTokens: 28 },
-        }),
-      );
+describe('Groq approval policy', () => {
+  it('does not request approval for refund research or policy analysis', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      completion({
+        model: 'test-model',
+        message: { content: 'The annual plan may qualify for a prorated refund.' },
+        usage: { promptTokens: 20, completionTokens: 8, totalTokens: 28 },
+      }),
+    );
     const events: { type: string; payload: unknown }[] = [];
-    const requestApproval = vi.fn(async () => true);
 
     await executeGroqAgent({
-      input: 'Review this refund and request approval before issuing credit.',
-      config: { ...DEFAULT_SIMULATION_CONFIG, maxSteps: 4 },
-      executionId: 'execution-groq-approval',
+      input: 'Research the refund policy and summarise the relevant evidence.',
+      config: DEFAULT_SIMULATION_CONFIG,
+      executionId: 'execution-groq-read-only-refund-research',
       signal: new AbortController().signal,
       fetcher,
-      requestApproval,
-      onEvent: async (event) => {
-        events.push(event);
-      },
+      onEvent: async (event) => { events.push(event); },
     });
 
-    expect(requestApproval).toHaveBeenCalledWith({
-      reason: 'Refund requested',
-      requestedAction: 'Issue a credit',
-    });
-    expect(events).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ type: 'tool_call' }),
-        expect.objectContaining({
-          type: 'tool_result',
-          payload: expect.objectContaining({ approved: true }),
-        }),
-      ]),
-    );
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(events.some((event) => event.type === 'approval_requested')).toBe(false);
+    expect(events.some((event) => event.type === 'output')).toBe(true);
   });
 
-  it('enforces human approval when a refund task skips the approval tool', async () => {
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(
-        completion({
-          model: 'test-model',
-          message: {
-            content: null,
-            tool_calls: [
-              {
-                id: 'search-call',
-                type: 'function',
-                function: {
-                  name: 'search_knowledge_base',
-                  arguments: JSON.stringify({ query: 'annual refund policy' }),
-                },
-              },
-              {
-                id: 'document-call',
-                type: 'function',
-                function: {
-                  name: 'fetch_document',
-                  arguments: JSON.stringify({ documentId: 'policy-v3' }),
-                },
-              },
-            ],
-          },
-          usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120 },
-        }),
-      )
-      .mockResolvedValueOnce(
-        completion({
-          model: 'test-model',
-          message: { content: 'The annual plan may qualify for a prorated refund.' },
-          usage: { promptTokens: 130, completionTokens: 18, totalTokens: 148 },
-        }),
-      )
-      .mockResolvedValueOnce(
-        completion({
-          model: 'test-model',
-          message: { content: 'The policy was reviewed and the approval decision was recorded.' },
-          usage: { promptTokens: 160, completionTokens: 22, totalTokens: 182 },
-        }),
-      );
-    const events: { type: string; payload: unknown }[] = [];
-    const requestApproval = vi.fn(async () => true);
+  it('rejects a model-invented approval request because no approval-gated action is exposed', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      completion({
+        model: 'test-model',
+        message: {
+          content: null,
+          tool_calls: [{
+            id: 'approval-call',
+            type: 'function',
+            function: {
+              name: 'request_human_approval',
+              arguments: JSON.stringify({ reason: 'Research', requestedAction: 'Read policy' }),
+            },
+          }],
+        },
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+      }),
+    );
 
-    const result = await executeGroqAgent({
-      input: 'Review the refund request and determine whether a credit can be issued.',
-      config: { ...DEFAULT_SIMULATION_CONFIG, maxSteps: 5 },
-      executionId: 'execution-groq-policy-approval',
+    await expect(executeGroqAgent({
+      input: 'Research the refund policy.',
+      config: DEFAULT_SIMULATION_CONFIG,
+      executionId: 'execution-groq-invalid-approval',
       signal: new AbortController().signal,
       fetcher,
-      requestApproval,
-      onEvent: async (event) => {
-        events.push(event);
-      },
-    });
-
-    expect(requestApproval).toHaveBeenCalledOnce();
-    expect(fetcher).toHaveBeenCalledTimes(3);
-    expect(events).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: 'tool_call',
-          payload: expect.objectContaining({
-            tool: 'request_human_approval',
-            executionMode: 'runtime_policy',
-          }),
-        }),
-        expect.objectContaining({
-          type: 'tool_result',
-          payload: expect.objectContaining({ approved: true }),
-        }),
-        expect.objectContaining({
-          type: 'output',
-          payload: expect.objectContaining({
-            text: 'The policy was reviewed and the approval decision was recorded.',
-          }),
-        }),
-      ]),
-    );
-    expect(result.toolCalls).toBe(3);
+      onEvent: async () => undefined,
+    })).rejects.toThrow('No such action is exposed by this agent');
   });
 });

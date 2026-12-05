@@ -1,2 +1,143 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { TraceEvent } from '../domain/model';
+import type { SimulationRecord } from '../runtime/contracts';
+
 export const WORKSPACE_DATABASE_NAME = 'agenttrace-workspace';
 export const WORKSPACE_DATABASE_VERSION = 3;
+
+export interface SimulationRequestRecord {
+  readonly id: string;
+  readonly status: 'running' | 'completed' | 'failed';
+  readonly executionIds: readonly string[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly error?: string;
+}
+
+export interface WorkspaceRecord {
+  readonly id: string;
+}
+
+export interface PersistedTraceEvent {
+  readonly key: string;
+  readonly eventId: string;
+  readonly executionId: string;
+  readonly event: TraceEvent;
+}
+
+export interface AgentTraceDatabase extends DBSchema {
+  executions: {
+    key: string;
+    value: SimulationRecord;
+  };
+  traceEvents: {
+    key: string;
+    value: PersistedTraceEvent;
+    indexes: {
+      executionId: string;
+      eventId: string;
+    };
+  };
+  agents: {
+    key: string;
+    value: WorkspaceRecord;
+  };
+  agentVersions: {
+    key: string;
+    value: WorkspaceRecord;
+  };
+  simulationConfigs: {
+    key: string;
+    value: WorkspaceRecord;
+  };
+  evaluationSuites: {
+    key: string;
+    value: WorkspaceRecord;
+  };
+  evaluationResults: {
+    key: string;
+    value: WorkspaceRecord;
+  };
+  simulationCheckpoints: {
+    key: string;
+    value: WorkspaceRecord;
+  };
+  simulationRequests: {
+    key: string;
+    value: SimulationRequestRecord;
+  };
+}
+
+let databasePromise: Promise<IDBPDatabase<AgentTraceDatabase>> | undefined;
+
+export function getWorkspaceDatabase(): Promise<IDBPDatabase<AgentTraceDatabase>> {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(new Error('IndexedDB is unavailable in this environment.'));
+  }
+
+  if (!databasePromise) {
+    let connection: IDBPDatabase<AgentTraceDatabase> | undefined;
+    const opening: Promise<IDBPDatabase<AgentTraceDatabase>> = openDB<AgentTraceDatabase>(
+      WORKSPACE_DATABASE_NAME,
+      WORKSPACE_DATABASE_VERSION,
+      {
+        upgrade(database, _oldVersion, _newVersion, transaction) {
+          if (!database.objectStoreNames.contains('executions')) {
+            database.createObjectStore('executions', { keyPath: 'execution.id' });
+          }
+
+          if (!database.objectStoreNames.contains('traceEvents')) {
+            database.createObjectStore('traceEvents', { keyPath: 'key' });
+          }
+
+          const events = transaction.objectStore('traceEvents');
+
+          if (!events.indexNames.contains('executionId')) {
+            events.createIndex('executionId', 'executionId', { unique: false });
+          }
+
+          if (!events.indexNames.contains('eventId')) {
+            events.createIndex('eventId', 'eventId', { unique: true });
+          }
+
+          for (const store of [
+            'agents',
+            'agentVersions',
+            'simulationConfigs',
+            'evaluationSuites',
+            'evaluationResults',
+            'simulationCheckpoints',
+            'simulationRequests',
+          ] as const) {
+            if (!database.objectStoreNames.contains(store)) {
+              database.createObjectStore(store, { keyPath: 'id' });
+            }
+          }
+        },
+        blocked() {
+          // Keep the open request pending; it will complete when the blocking tab closes.
+        },
+        blocking() {
+          connection?.close();
+
+          if (databasePromise === opening) databasePromise = undefined;
+        },
+        terminated() {
+          if (databasePromise === opening) databasePromise = undefined;
+        },
+      },
+    );
+
+    databasePromise = opening;
+    void opening.then(
+      (database) => {
+        connection = database;
+      },
+      () => {
+        if (databasePromise === opening) databasePromise = undefined;
+      },
+    );
+  }
+
+  return databasePromise;
+}

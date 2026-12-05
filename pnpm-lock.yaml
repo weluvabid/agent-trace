@@ -92,6 +92,9 @@ importers:
       date-fns:
         specifier: 4.4.0
         version: 4.4.0
+      idb:
+        specifier: ^8.0.4
+        version: 8.0.4
       lucide-react:
         specifier: ^0.468.0
         version: 0.468.0(react@19.3.1)
@@ -121,7 +124,7 @@ importers:
         version: 4.6.7
       zustand:
         specifier: 5.0.8
-        version: 5.0.8(react@19.3.1)
+        version: 5.0.8(@types/react@19.3.3)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
     devDependencies:
       '@eslint/eslintrc':
         specifier: ^3.3.1
@@ -2524,6 +2527,9 @@ packages:
   hermes-parser@0.25.1:
     resolution: {integrity: sha512-6pEjquH3rqaI6cYAXYPcz9MS4rY6R4ngRgrgfDshRptUZIc3lw0MCIJIGDj9++mfySOuPTHB4nrSW99BCvOPIA==}
 
+  idb@8.0.4:
+    resolution: {integrity: sha512-jd0ITCrN+Zah4J7R/Z2jnR3W7A4BXDAjmo62MwWuSjxCiueUAf7X5rbodEdidWzeknwXHmLpdZkoiiCppNi30Q==}
+
   ignore@5.3.2:
     resolution: {integrity: sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g==}
     engines: {node: '>= 4'}
@@ -3516,13 +3522,26 @@ packages:
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
 
-  zustand@5.0.8:
-    resolution: {tarball: https://registry.npmjs.org/zustand/-/zustand-5.0.8.tgz}
-    peerDependencies:
-      react: '>=18.0.0'
-
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
+  zustand@5.0.8:
+    resolution: {tarball: https://registry.npmjs.org/zustand/-/zustand-5.0.8.tgz}
+    engines: {node: '>=12.20.0'}
+    peerDependencies:
+      '@types/react': '>=18.0.0'
+      immer: '>=9.0.6'
+      react: '>=18.0.0'
+      use-sync-external-store: '>=1.2.0'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+      immer:
+        optional: true
+      react:
+        optional: true
+      use-sync-external-store:
+        optional: true
 
 snapshots:
 
@@ -5972,6 +5991,8 @@ snapshots:
     dependencies:
       hermes-estree: 0.25.1
 
+  idb@8.0.4: {}
+
   ignore@5.3.2: {}
 
   ignore@7.0.17: {}
@@ -7092,6 +7113,10 @@ snapshots:
     dependencies:
       zod: 4.6.7
 
-  zustand@5.0.8(react@19.3.1): {}
-
   zod@4.6.7: {}
+
+  zustand@5.0.8(@types/react@19.3.3)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1)):
+    optionalDependencies:
+      '@types/react': 19.3.3
+      react: 19.3.1
+      use-sync-external-store: 1.7.0(react@19.3.1)

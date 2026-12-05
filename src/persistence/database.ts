@@ -8,129 +8,88 @@ import {
 import { tryWithExecutionLock } from './ownership';
 import { validateAppendOnlyEvents } from './invariants';
 import type { SimulationRecord } from '../runtime/contracts';
+import { getWorkspaceDatabase, type SimulationRequestRecord } from './database-config';
 
-import { WORKSPACE_DATABASE_NAME, WORKSPACE_DATABASE_VERSION } from './database-config';
+export type { SimulationRequestRecord } from './database-config';
+
 const EXECUTIONS = 'executions';
 const TRACE_EVENTS = 'traceEvents';
-const AGENTS = 'agents';
-const AGENT_VERSIONS = 'agentVersions';
-const SIMULATION_CONFIGS = 'simulationConfigs';
-const EVALUATION_SUITES = 'evaluationSuites';
-const EVALUATION_RESULTS = 'evaluationResults';
-const CHECKPOINTS = 'simulationCheckpoints';
 const SIMULATION_REQUESTS = 'simulationRequests';
 
-function openDatabase(): Promise<IDBDatabase> {
-  if (typeof indexedDB === 'undefined') {
-    return Promise.reject(new Error('IndexedDB is unavailable in this environment.'));
-  }
+type ExecutionTransactionStore = 'executions' | 'traceEvents' | 'simulationRequests';
 
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(WORKSPACE_DATABASE_NAME, WORKSPACE_DATABASE_VERSION);
-
-    request.onupgradeneeded = () => {
-      const database = request.result;
-
-      if (!database.objectStoreNames.contains(EXECUTIONS)) {
-        database.createObjectStore(EXECUTIONS, { keyPath: 'execution.id' });
-      }
-
-      if (!database.objectStoreNames.contains(TRACE_EVENTS)) {
-        const events = database.createObjectStore(TRACE_EVENTS, { keyPath: 'key' });
-
-        events.createIndex('executionId', 'executionId', { unique: false });
-        events.createIndex('eventId', 'eventId', { unique: true });
-      }
-
-      for (const store of [
-        AGENTS,
-        AGENT_VERSIONS,
-        SIMULATION_CONFIGS,
-        EVALUATION_SUITES,
-        EVALUATION_RESULTS,
-        CHECKPOINTS,
-        SIMULATION_REQUESTS,
-      ]) {
-        if (!database.objectStoreNames.contains(store)) {
-          database.createObjectStore(store, { keyPath: 'id' });
-        }
-      }
-    };
-    request.onerror = () =>
-      reject(request.error ?? new Error('Unable to open AgentTrace database.'));
-    request.onblocked = () => reject(new Error('Database upgrade is blocked by another open tab.'));
-    request.onsuccess = () => {
-      request.result.onversionchange = () => request.result.close();
-      resolve(request.result);
-    };
-  });
+interface TransactionHandle {
+  readonly done: Promise<void>;
+  abort(): void;
 }
 
-function transactionDone(transaction: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error('Persistence transaction failed.'));
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error('Persistence transaction aborted.'));
-  });
+async function withTransaction<T>(
+  transaction: TransactionHandle,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const completion = transaction.done;
+
+  try {
+    const result = await operation();
+
+    await completion;
+
+    return result;
+  } catch (error) {
+    try {
+      transaction.abort();
+    } catch {
+      // The transaction may already have completed or aborted.
+    }
+
+    await completion.catch(() => undefined);
+    throw error;
+  }
+}
+
+function abortWithError(transaction: TransactionHandle, error: Error): never {
+  transaction.abort();
+  throw error;
 }
 
 function eventKey(event: TraceEvent): string {
   return `${event.executionId}:${event.sequence.toString().padStart(12, '0')}`;
 }
 
-function appendEvents(store: IDBObjectStore, events: readonly TraceEvent[]): void {
-  for (const event of events) {
-    store.add({ key: eventKey(event), eventId: event.id, executionId: event.executionId, event });
-  }
-}
-
-export interface SimulationRequestRecord {
-  readonly id: string;
-  readonly status: 'running' | 'completed' | 'failed';
-  readonly executionIds: readonly string[];
-  readonly createdAt: string;
-  readonly updatedAt: string;
-  readonly error?: string;
+function persistedEvent(event: TraceEvent) {
+  return {
+    key: eventKey(event),
+    eventId: event.id,
+    executionId: event.executionId,
+    event,
+  };
 }
 
 export async function claimSimulationRequest(
   requestId: string,
   now = new Date().toISOString(),
 ): Promise<{ readonly claimed: boolean; readonly existing?: SimulationRequestRecord }> {
-  const database = await openDatabase();
+  const database = await getWorkspaceDatabase();
+  const transaction = database.transaction(SIMULATION_REQUESTS, 'readwrite', {
+    durability: 'strict',
+  });
 
-  try {
-    const transaction = database.transaction(SIMULATION_REQUESTS, 'readwrite', {
-      durability: 'strict',
-    });
+  return withTransaction(transaction, async () => {
     const store = transaction.objectStore(SIMULATION_REQUESTS);
-    let claimed = false;
-    let existing: SimulationRequestRecord | undefined;
-    const request = store.get(requestId);
+    const existing = await store.get(requestId);
 
-    request.onsuccess = () => {
-      existing = request.result as SimulationRequestRecord | undefined;
+    if (existing) return { claimed: false, existing };
 
-      if (existing) return;
+    await store.add({
+      id: requestId,
+      status: 'running',
+      executionIds: [],
+      createdAt: now,
+      updatedAt: now,
+    } satisfies SimulationRequestRecord);
 
-      store.add({
-        id: requestId,
-        status: 'running',
-        executionIds: [],
-        createdAt: now,
-        updatedAt: now,
-      } satisfies SimulationRequestRecord);
-      claimed = true;
-    };
-
-    await transactionDone(transaction);
-
-    return { claimed, existing };
-  } finally {
-    database.close();
-  }
+    return { claimed: true, existing };
+  });
 }
 
 export async function finishSimulationRequest(
@@ -139,234 +98,167 @@ export async function finishSimulationRequest(
   error?: string,
   now = new Date().toISOString(),
 ): Promise<void> {
-  const database = await openDatabase();
+  const database = await getWorkspaceDatabase();
+  const transaction = database.transaction(SIMULATION_REQUESTS, 'readwrite', {
+    durability: 'strict',
+  });
 
-  try {
-    const transaction = database.transaction(SIMULATION_REQUESTS, 'readwrite', {
-      durability: 'strict',
-    });
+  await withTransaction(transaction, async () => {
     const store = transaction.objectStore(SIMULATION_REQUESTS);
-    const request = store.get(requestId);
-    let validationError: Error | undefined;
+    const current = await store.get(requestId);
 
-    request.onsuccess = () => {
-      const current = request.result as SimulationRequestRecord | undefined;
-
-      if (!current) {
-        validationError = new Error(`Simulation request "${requestId}" was not claimed.`);
-        transaction.abort();
-
-        return;
-      }
-
-      if (current.status !== 'running') return;
-
-      store.put({
-        ...current,
-        status,
-        updatedAt: now,
-        ...(error ? { error } : {}),
-      } satisfies SimulationRequestRecord);
-    };
-
-    try {
-      await transactionDone(transaction);
-    } catch (cause) {
-      if (validationError) throw validationError;
-
-      throw cause;
+    if (!current) {
+      abortWithError(transaction, new Error(`Simulation request "${requestId}" was not claimed.`));
     }
-  } finally {
-    database.close();
-  }
+
+    if (current.status !== 'running') return;
+
+    await store.put({
+      ...current,
+      status,
+      updatedAt: now,
+      ...(error ? { error } : {}),
+    } satisfies SimulationRequestRecord);
+  });
 }
 
 export async function saveSimulationRecord(
   record: SimulationRecord,
   requestId?: string,
 ): Promise<void> {
-  const database = await openDatabase();
+  const database = await getWorkspaceDatabase();
+  const stores: ExecutionTransactionStore[] = requestId
+    ? [EXECUTIONS, TRACE_EVENTS, SIMULATION_REQUESTS]
+    : [EXECUTIONS, TRACE_EVENTS];
+  const transaction = database.transaction(stores, 'readwrite', { durability: 'strict' });
 
-  try {
-    const stores = requestId
-      ? [EXECUTIONS, TRACE_EVENTS, SIMULATION_REQUESTS]
-      : [EXECUTIONS, TRACE_EVENTS];
-    const transaction = database.transaction(stores, 'readwrite', { durability: 'strict' });
+  await withTransaction(transaction, async () => {
+    const executionStore = transaction.objectStore(EXECUTIONS);
+    const eventStore = transaction.objectStore(TRACE_EVENTS);
 
-    transaction.objectStore(EXECUTIONS).add(record);
-    appendEvents(transaction.objectStore(TRACE_EVENTS), record.events);
+    await Promise.all([
+      executionStore.add(record),
+      ...record.events.map((event) => eventStore.add(persistedEvent(event))),
+    ]);
 
     if (requestId) {
       const requestStore = transaction.objectStore(SIMULATION_REQUESTS);
-      const request = requestStore.get(requestId);
+      const current = await requestStore.get(requestId);
 
-      request.onsuccess = () => {
-        const current = request.result as SimulationRequestRecord | undefined;
+      if (!current || current.status !== 'running') {
+        abortWithError(transaction, new Error(`Simulation request "${requestId}" is not running.`));
+      }
 
-        if (!current || current.status !== 'running') {
-          transaction.abort();
-
-          return;
-        }
-
-        requestStore.put({
-          ...current,
-          executionIds: current.executionIds.includes(record.execution.id)
-            ? current.executionIds
-            : [...current.executionIds, record.execution.id],
-          updatedAt: new Date().toISOString(),
-        } satisfies SimulationRequestRecord);
-      };
+      await requestStore.put({
+        ...current,
+        executionIds: current.executionIds.includes(record.execution.id)
+          ? current.executionIds
+          : [...current.executionIds, record.execution.id],
+        updatedAt: new Date().toISOString(),
+      } satisfies SimulationRequestRecord);
     }
-
-    await transactionDone(transaction);
-  } finally {
-    database.close();
-  }
+  });
 }
 
 export async function listSimulationRecords(): Promise<SimulationRecord[]> {
-  const database = await openDatabase();
+  const database = await getWorkspaceDatabase();
+  const transaction = database.transaction(EXECUTIONS, 'readonly');
 
-  try {
-    const transaction = database.transaction(EXECUTIONS, 'readonly');
-    const records = await new Promise<SimulationRecord[]>((resolve, reject) => {
-      const request = transaction.objectStore(EXECUTIONS).getAll();
-
-      request.onsuccess = () => resolve(request.result as SimulationRecord[]);
-      request.onerror = () => reject(request.error ?? new Error('Unable to read executions.'));
-    });
+  return withTransaction(transaction, async () => {
+    const records = await transaction.store.getAll();
 
     return records.sort(
       (left, right) => Date.parse(right.execution.startedAt) - Date.parse(left.execution.startedAt),
     );
-  } finally {
-    database.close();
-  }
+  });
 }
 
 export async function getSimulationRecord(
   executionId: string,
 ): Promise<SimulationRecord | undefined> {
-  const database = await openDatabase();
+  const database = await getWorkspaceDatabase();
+  const transaction = database.transaction(EXECUTIONS, 'readonly');
 
-  try {
-    const transaction = database.transaction(EXECUTIONS, 'readonly');
-
-    return await new Promise<SimulationRecord | undefined>((resolve, reject) => {
-      const request = transaction.objectStore(EXECUTIONS).get(executionId);
-
-      request.onsuccess = () => resolve(request.result as SimulationRecord | undefined);
-      request.onerror = () => reject(request.error ?? new Error('Unable to read execution.'));
-    });
-  } finally {
-    database.close();
-  }
+  return withTransaction(transaction, () => transaction.store.get(executionId));
 }
 
 export async function updateSimulationRecord(
   record: SimulationRecord,
   requestId?: string,
 ): Promise<void> {
-  const database = await openDatabase();
+  const database = await getWorkspaceDatabase();
+  const stores: ExecutionTransactionStore[] = requestId
+    ? [EXECUTIONS, TRACE_EVENTS, SIMULATION_REQUESTS]
+    : [EXECUTIONS, TRACE_EVENTS];
+  const transaction = database.transaction(stores, 'readwrite', { durability: 'strict' });
 
-  try {
-    const stores = requestId
-      ? [EXECUTIONS, TRACE_EVENTS, SIMULATION_REQUESTS]
-      : [EXECUTIONS, TRACE_EVENTS];
-    const transaction = database.transaction(stores, 'readwrite', { durability: 'strict' });
+  await withTransaction(transaction, async () => {
     const executionStore = transaction.objectStore(EXECUTIONS);
     const eventStore = transaction.objectStore(TRACE_EVENTS);
-    let validationError: Error | undefined;
-    const request = executionStore.get(record.execution.id);
+    const previous = await executionStore.get(record.execution.id);
 
-    request.onsuccess = () => {
-      const previous = request.result as SimulationRecord | undefined;
+    if (!previous) {
+      abortWithError(transaction, new Error(`Execution "${record.execution.id}" does not exist.`));
+    }
 
-      if (!previous) {
-        validationError = new Error(`Execution "${record.execution.id}" does not exist.`);
-        transaction.abort();
-
-        return;
-      }
-
-      if (
-        previous.execution.status === 'completed' ||
-        previous.execution.status === 'failed' ||
-        previous.execution.status === 'cancelled'
-      ) {
-        validationError = new Error(
-          `Execution "${record.execution.id}" is terminal and immutable.`,
-        );
-        transaction.abort();
-
-        return;
-      }
-
-      const eventInvariantError = validateAppendOnlyEvents(
-        record.execution.id,
-        previous.events,
-        record.events,
+    if (
+      previous.execution.status === 'completed' ||
+      previous.execution.status === 'failed' ||
+      previous.execution.status === 'cancelled'
+    ) {
+      abortWithError(
+        transaction,
+        new Error(`Execution "${record.execution.id}" is terminal and immutable.`),
       );
+    }
 
-      if (eventInvariantError) {
-        validationError = eventInvariantError;
-        transaction.abort();
+    const eventInvariantError = validateAppendOnlyEvents(
+      record.execution.id,
+      previous.events,
+      record.events,
+    );
 
-        return;
-      }
+    if (eventInvariantError) abortWithError(transaction, eventInvariantError);
 
-      if (
-        record.execution.status !== previous.execution.status &&
-        !canTransitionExecution(previous.execution.status, record.execution.status)
-      ) {
-        validationError = new Error(
+    if (
+      record.execution.status !== previous.execution.status &&
+      !canTransitionExecution(previous.execution.status, record.execution.status)
+    ) {
+      abortWithError(
+        transaction,
+        new Error(
           `Invalid execution transition: ${previous.execution.status} -> ${record.execution.status}.`,
-        );
-        transaction.abort();
-
-        return;
-      }
-
-      try {
-        if (record.execution.status !== previous.execution.status) {
-          transitionExecution(previous.execution.status, record.execution.status);
-        }
-      } catch (error) {
-        validationError =
-          error instanceof Error ? error : new Error('Invalid execution state transition.');
-        transaction.abort();
-
-        return;
-      }
-
-      executionStore.put(record);
-      appendEvents(eventStore, record.events.slice(previous.events.length));
-
-      if (requestId) {
-        const requestStore = transaction.objectStore(SIMULATION_REQUESTS);
-        const requestRecordRequest = requestStore.get(requestId);
-
-        requestRecordRequest.onsuccess = () => {
-          const current = requestRecordRequest.result as SimulationRequestRecord | undefined;
-
-          if (current?.status === 'running') {
-            requestStore.put({ ...current, updatedAt: new Date().toISOString() });
-          }
-        };
-      }
-    };
+        ),
+      );
+    }
 
     try {
-      await transactionDone(transaction);
+      if (record.execution.status !== previous.execution.status) {
+        transitionExecution(previous.execution.status, record.execution.status);
+      }
     } catch (error) {
-      if (validationError) throw validationError;
-
-      throw error;
+      abortWithError(
+        transaction,
+        error instanceof Error ? error : new Error('Invalid execution state transition.'),
+      );
     }
-  } finally {
-    database.close();
-  }
+
+    await Promise.all([
+      executionStore.put(record),
+      ...record.events
+        .slice(previous.events.length)
+        .map((event) => eventStore.add(persistedEvent(event))),
+    ]);
+
+    if (requestId) {
+      const requestStore = transaction.objectStore(SIMULATION_REQUESTS);
+      const current = await requestStore.get(requestId);
+
+      if (current?.status === 'running') {
+        await requestStore.put({ ...current, updatedAt: new Date().toISOString() });
+      }
+    }
+  });
 }
 
 /**
@@ -379,72 +271,47 @@ export async function failRunningExecutionAfterWorkerCrash(
   now = Date.now(),
 ): Promise<boolean> {
   return tryWithExecutionLock(executionId, async () => {
-    const database = await openDatabase();
+    const database = await getWorkspaceDatabase();
+    const transaction = database.transaction(
+      [EXECUTIONS, TRACE_EVENTS, SIMULATION_REQUESTS],
+      'readwrite',
+      { durability: 'strict' },
+    );
 
-    try {
-      const transaction = database.transaction(
-        [EXECUTIONS, TRACE_EVENTS, SIMULATION_REQUESTS],
-        'readwrite',
-        { durability: 'strict' },
-      );
+    return withTransaction(transaction, async () => {
       const executionStore = transaction.objectStore(EXECUTIONS);
       const eventStore = transaction.objectStore(TRACE_EVENTS);
-      const request = executionStore.get(executionId);
-      let changed = false;
+      const current = await executionStore.get(executionId);
 
-      request.onsuccess = () => {
-        const current = request.result as SimulationRecord | undefined;
+      if (!current || current.execution.status !== 'running') return false;
 
-        if (!current || current.execution.status !== 'running') return;
+      const failed = createWorkerFailureRecord(current, message, new Date(now).toISOString());
+      const event = failed.events[failed.events.length - 1];
 
-        const failed = createWorkerFailureRecord(current, message, new Date(now).toISOString());
-        const event = failed.events[failed.events.length - 1];
+      await executionStore.put(failed);
 
-        executionStore.put(failed);
+      if (!(await eventStore.get(eventKey(event)))) {
+        await eventStore.add(persistedEvent(event));
+      }
 
-        const existingEvent = eventStore.get(eventKey(event));
+      const requestId = current.workerLease?.requestId;
 
-        existingEvent.onsuccess = () => {
-          if (!existingEvent.result) {
-            eventStore.add({
-              key: eventKey(event),
-              eventId: event.id,
-              executionId: event.executionId,
-              event,
-            });
-          }
-        };
+      if (requestId) {
+        const requestStore = transaction.objectStore(SIMULATION_REQUESTS);
+        const requestRecord = await requestStore.get(requestId);
 
-        const requestId = current.workerLease?.requestId;
-
-        if (requestId) {
-          const requestStore = transaction.objectStore(SIMULATION_REQUESTS);
-          const requestRecordRequest = requestStore.get(requestId);
-
-          requestRecordRequest.onsuccess = () => {
-            const requestRecord = requestRecordRequest.result as
-              SimulationRequestRecord | undefined;
-
-            if (requestRecord?.status === 'running') {
-              requestStore.put({
-                ...requestRecord,
-                status: 'failed',
-                updatedAt: new Date(now).toISOString(),
-                error: message,
-              } satisfies SimulationRequestRecord);
-            }
-          };
+        if (requestRecord?.status === 'running') {
+          await requestStore.put({
+            ...requestRecord,
+            status: 'failed',
+            updatedAt: new Date(now).toISOString(),
+            error: message,
+          } satisfies SimulationRequestRecord);
         }
+      }
 
-        changed = true;
-      };
-
-      await transactionDone(transaction);
-
-      return changed;
-    } finally {
-      database.close();
-    }
+      return true;
+    });
   });
 }
 
@@ -469,76 +336,53 @@ export async function recoverStaleExecutions(
     }
 
     const didRecover = await tryWithExecutionLock(candidate.execution.id, async () => {
-      const database = await openDatabase();
+      const database = await getWorkspaceDatabase();
+      const transaction = database.transaction(
+        [EXECUTIONS, TRACE_EVENTS, SIMULATION_REQUESTS],
+        'readwrite',
+        { durability: 'strict' },
+      );
 
-      try {
-        const transaction = database.transaction(
-          [EXECUTIONS, TRACE_EVENTS, SIMULATION_REQUESTS],
-          'readwrite',
-          { durability: 'strict' },
-        );
+      return withTransaction(transaction, async () => {
         const executionStore = transaction.objectStore(EXECUTIONS);
         const eventStore = transaction.objectStore(TRACE_EVENTS);
-        const request = executionStore.get(candidate.execution.id);
-        let changed = false;
+        const current = await executionStore.get(candidate.execution.id);
 
-        request.onsuccess = () => {
-          const current = request.result as SimulationRecord | undefined;
+        if (
+          !current ||
+          current.execution.status !== 'running' ||
+          !isWorkerLeaseStale(current.workerLease?.heartbeatAt, now, leaseTimeoutMs)
+        ) {
+          return false;
+        }
 
-          if (
-            !current ||
-            current.execution.status !== 'running' ||
-            !isWorkerLeaseStale(current.workerLease?.heartbeatAt, now, leaseTimeoutMs)
-          ) {
-            return;
+        const failed = createInterruptedExecutionRecord(current, new Date(now).toISOString());
+        const event = failed.events[failed.events.length - 1];
+
+        await executionStore.put(failed);
+
+        if (!(await eventStore.get(eventKey(event)))) {
+          await eventStore.add(persistedEvent(event));
+        }
+
+        const requestId = current.workerLease?.requestId;
+
+        if (requestId) {
+          const requestStore = transaction.objectStore(SIMULATION_REQUESTS);
+          const requestRecord = await requestStore.get(requestId);
+
+          if (requestRecord?.status === 'running') {
+            await requestStore.put({
+              ...requestRecord,
+              status: 'failed',
+              updatedAt: new Date(now).toISOString(),
+              error: 'Execution recovered after its worker stopped.',
+            } satisfies SimulationRequestRecord);
           }
+        }
 
-          const failed = createInterruptedExecutionRecord(current, new Date(now).toISOString());
-          const event = failed.events[failed.events.length - 1];
-
-          executionStore.put(failed);
-          const existingEvent = eventStore.get(eventKey(event));
-
-          existingEvent.onsuccess = () => {
-            if (!existingEvent.result) {
-              eventStore.add({
-                key: eventKey(event),
-                eventId: event.id,
-                executionId: event.executionId,
-                event,
-              });
-            }
-          };
-
-          const requestId = current.workerLease?.requestId;
-
-          if (requestId) {
-            const requestStore = transaction.objectStore(SIMULATION_REQUESTS);
-            const request = requestStore.get(requestId);
-
-            request.onsuccess = () => {
-              const requestRecord = request.result as SimulationRequestRecord | undefined;
-
-              if (requestRecord?.status === 'running') {
-                requestStore.put({
-                  ...requestRecord,
-                  status: 'failed',
-                  updatedAt: new Date(now).toISOString(),
-                  error: 'Execution recovered after its worker stopped.',
-                } satisfies SimulationRequestRecord);
-              }
-            };
-          }
-
-          changed = true;
-        };
-
-        await transactionDone(transaction);
-
-        return changed;
-      } finally {
-        database.close();
-      }
+        return true;
+      });
     });
 
     if (didRecover) recovered += 1;

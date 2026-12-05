@@ -145,7 +145,8 @@ export function SimulationSettingsDialog({
                     <FieldDescription>
                       {selectedPreset === 'custom'
                         ? 'Adjust execution parameters below.'
-                        : simulationPresets.find((preset) => preset.id === selectedPreset)?.description}
+                        : simulationPresets.find((preset) => preset.id === selectedPreset)
+                            ?.description}
                     </FieldDescription>
                   </Field>
                   <FieldSet>

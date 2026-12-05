@@ -40,7 +40,6 @@ interface EvaluationDialogProps {
   readonly mode: 'new' | 'inspect';
   readonly suites: readonly EvaluationSuite[];
   readonly suite: EvaluationSuite;
-  readonly suiteKey: string;
   readonly records: readonly SimulationRecord[];
   readonly executionId: string;
   readonly scenario: ExecutionViewModel;
@@ -49,6 +48,7 @@ interface EvaluationDialogProps {
   readonly activeResult: EvaluationResult | undefined;
   readonly assertionsOpen: boolean;
   readonly onSuiteChange: (value: string) => void;
+  readonly onVersionChange: (value: string) => void;
   readonly onExecutionChange: (value: string) => void;
   readonly onAssertionsOpenChange: (open: boolean) => void;
   readonly onCreateVersion: () => void;
@@ -62,7 +62,6 @@ export function EvaluationDialog({
   mode,
   suites,
   suite,
-  suiteKey,
   records,
   executionId,
   scenario,
@@ -71,12 +70,18 @@ export function EvaluationDialog({
   activeResult,
   assertionsOpen,
   onSuiteChange,
+  onVersionChange,
   onExecutionChange,
   onAssertionsOpenChange,
   onCreateVersion,
   onClose,
   onRunEvaluation,
 }: EvaluationDialogProps) {
+  const suiteChoices = [...new Map(suites.map((item) => [item.id, item])).values()];
+  const suiteVersions = suites
+    .filter((item) => item.id === suite.id)
+    .sort((left, right) => left.version - right.version);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[min(92dvh,900px)] w-[calc(100%-1rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100%-3rem)]">
@@ -85,7 +90,7 @@ export function EvaluationDialog({
           <DialogDescription>
             {mode === 'inspect'
               ? 'Inspect the immutable result, execution provenance and assertion evidence.'
-              : 'Choose a versioned suite and a persisted execution to evaluate.'}
+              : 'Choose an evaluation criteria set, version and persisted execution.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -102,9 +107,9 @@ export function EvaluationDialog({
 
             <div className="grid min-w-0 gap-4 sm:grid-cols-2">
               <Field className="min-w-0">
-                <FieldLabel htmlFor="evaluation-suite">Suite</FieldLabel>
+                <FieldLabel htmlFor="evaluation-suite">Criteria set</FieldLabel>
                 <Select
-                  value={suiteKey}
+                  value={suite.id}
                   disabled={mode === 'inspect'}
                   onValueChange={(value) => {
                     onSuiteChange(value);
@@ -114,12 +119,9 @@ export function EvaluationDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {suites.map((item) => (
-                      <SelectItem
-                        key={`${item.id}:v${item.version}`}
-                        value={`${item.id}:v${item.version}`}
-                      >
-                        {item.name} · v{item.version}
+                    {suiteChoices.map((item) => (
+                      <SelectItem key={item.id} value={item.id}>
+                        {item.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -174,6 +176,36 @@ export function EvaluationDialog({
               </p>
             </div>
 
+            {mode === 'new' ? (
+              <div className="flex flex-col gap-2">
+                <FieldLabel htmlFor="evaluation-version">Version</FieldLabel>
+                <Select
+                  value={String(suite.version)}
+                  onValueChange={(value) => {
+                    if (value === 'create-new-version') {
+                      onCreateVersion();
+                    } else {
+                      onVersionChange(value);
+                    }
+                  }}
+                >
+                  <SelectTrigger id="evaluation-version" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    {suiteVersions.map((version) => (
+                      <SelectItem key={version.version} value={String(version.version)}>
+                        v{version.version}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="create-new-version">
+                      <Plus className="size-4" /> Create New Version
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+
             <Collapsible
               open={assertionsOpen}
               onOpenChange={onAssertionsOpenChange}
@@ -190,10 +222,10 @@ export function EvaluationDialog({
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  {mode === 'new' ? (
-                    <Button type="button" size="sm" variant="outline" onClick={onCreateVersion}>
-                      <Plus className="mr-1 size-3.5" /> New version
-                    </Button>
+                  {mode === 'inspect' ? (
+                    <Badge variant="secondary">
+                      v{activeResult?.suiteVersion ?? suite.version}
+                    </Badge>
                   ) : null}
                   <Badge variant="secondary">
                     {activeResult?.suiteSnapshot?.assertions.length ?? suite.assertions.length}

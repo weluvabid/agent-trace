@@ -1,8 +1,14 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { ClipboardCheck, Plus, ShieldCheck } from 'lucide-react';
+import { ClipboardCheck, ListChecks, Plus, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Card, CardContent } from '@/components/ui/card';
 import type { ExecutionViewModel } from '@/runtime/contracts';
 import { useExecutionRecords } from '@/hooks/use-execution-records';
@@ -89,7 +95,12 @@ export function EvaluationWorkbench() {
 
     const nextSuite: EvaluationSuite = {
       id: creatingVersion ? suite.id : `suite_${crypto.randomUUID()}`,
-      version: creatingVersion ? suite.version + 1 : 1,
+      version: creatingVersion
+        ? Math.max(
+            0,
+            ...suites.filter((item) => item.id === suite.id).map((item) => item.version),
+          ) + 1
+        : 1,
       name,
       assertions: draftAssertions.map((item) => ({ ...item })),
     };
@@ -181,33 +192,35 @@ export function EvaluationWorkbench() {
             Run deterministic, versioned assertions against recorded agent executions.
           </p>
         </div>
-        <div className="flex w-full flex-col gap-2 self-start sm:w-auto sm:flex-row">
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full sm:w-auto"
-            onClick={() => {
-              setDraftName('New evaluation suite');
-              setDraftAssertions([createAssertion('required_event')]);
-              setCreatingVersion(false);
-              setCreating(true);
-            }}
-          >
-            <Plus className="mr-2 size-4" /> New suite
-          </Button>
-          <Button
-            type="button"
-            className="w-full sm:w-auto"
-            onClick={() => {
-              setActiveResultId(undefined);
-              setEvaluationMode('new');
-              setAssertionsOpen(false);
-              setEvaluationOpen(true);
-            }}
-          >
-            <ClipboardCheck className="mr-2 size-4" /> New evaluation
-          </Button>
-        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" className="self-start sm:self-auto">
+              <Plus className="mr-2 size-4" /> Create
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuItem
+              onSelect={() => {
+                setDraftName('New evaluation suite');
+                setDraftAssertions([createAssertion('required_event')]);
+                setCreatingVersion(false);
+                setCreating(true);
+              }}
+            >
+              <ListChecks className="size-4" /> Create Suite
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => {
+                setActiveResultId(undefined);
+                setEvaluationMode('new');
+                setAssertionsOpen(false);
+                setEvaluationOpen(true);
+              }}
+            >
+              <ClipboardCheck className="size-4" /> Create Evaluation
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </section>
 
       <section className="grid gap-3 sm:grid-cols-3">
@@ -297,7 +310,6 @@ export function EvaluationWorkbench() {
         mode={evaluationMode}
         suites={suites}
         suite={suite}
-        suiteKey={suiteKey}
         records={records}
         executionId={executionId}
         scenario={scenario}
@@ -306,7 +318,15 @@ export function EvaluationWorkbench() {
         activeResult={activeResult}
         assertionsOpen={assertionsOpen}
         onSuiteChange={(value) => {
-          setSuiteKey(value);
+          const latestVersion = Math.max(
+            ...suites.filter((item) => item.id === value).map((item) => item.version),
+          );
+
+          setSuiteKey(`${value}:v${latestVersion}`);
+          setActiveResultId(undefined);
+        }}
+        onVersionChange={(value) => {
+          setSuiteKey(`${suite.id}:v${value}`);
           setActiveResultId(undefined);
         }}
         onExecutionChange={(value) => {
@@ -318,7 +338,6 @@ export function EvaluationWorkbench() {
           setDraftName(suite.name);
           setDraftAssertions(suite.assertions.map((item) => ({ ...item })));
           setCreatingVersion(true);
-          setEvaluationOpen(false);
           setCreating(true);
         }}
         onClose={() => setEvaluationOpen(false)}

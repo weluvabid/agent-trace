@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { isAllowedGroqScenarioRequest } from '@/runtime/scenario-guard';
 
 const toolCallSchema = z
   .object({
@@ -132,6 +133,22 @@ export async function POST(request: Request) {
 
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid Groq completion request.' }, { status: 400 });
+  }
+
+  const [systemMessage, initialUserMessage] = parsed.data.messages;
+  const userPrompts = parsed.data.messages
+    .filter((message) => message.role === 'user')
+    .map((message) => message.content);
+
+  if (
+    systemMessage?.role !== 'system' ||
+    initialUserMessage?.role !== 'user' ||
+    !isAllowedGroqScenarioRequest(systemMessage.content, userPrompts)
+  ) {
+    return NextResponse.json(
+      { error: 'Groq requests must use a predefined AgentTrace scenario.' },
+      { status: 400 },
+    );
   }
 
   const apiKey = process.env.GROQ_API_KEY?.trim();

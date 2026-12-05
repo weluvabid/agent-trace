@@ -54,6 +54,7 @@ function getEventIcon(event: TraceEvent) {
 }
 
 function EventDetails({ event }: { readonly event: TraceEvent }) {
+  const readableText = extractReadableText(event.payload);
   const metadata = [
     ['Event type', event.type],
     ['Event ID', event.id],
@@ -75,13 +76,10 @@ function EventDetails({ event }: { readonly event: TraceEvent }) {
         </span>
       </div>
       <Tabs defaultValue="payload">
-        <TabsList className="w-full">
-          <TabsTrigger value="payload" className="flex-1">
-            Payload
-          </TabsTrigger>
-          <TabsTrigger value="metadata" className="flex-1">
-            Metadata
-          </TabsTrigger>
+        <TabsList className="w-fit max-w-full">
+          <TabsTrigger value="payload">Payload</TabsTrigger>
+          <TabsTrigger value="metadata">Metadata</TabsTrigger>
+          {readableText ? <TabsTrigger value="text">Text</TabsTrigger> : null}
         </TabsList>
         <TabsContent value="payload" className="mt-3">
           <div className="space-y-2">
@@ -106,9 +104,34 @@ function EventDetails({ event }: { readonly event: TraceEvent }) {
             </div>
           ))}
         </TabsContent>
+        {readableText ? (
+          <TabsContent value="text" className="mt-3">
+            <article className="max-h-[min(420px,45dvh)] overflow-auto rounded-md border bg-card p-4 text-sm leading-6 whitespace-pre-wrap break-words">
+              {readableText}
+            </article>
+          </TabsContent>
+        ) : null}
       </Tabs>
     </>
   );
+}
+
+function extractReadableText(payload: unknown): string | null {
+  if (typeof payload === 'string') {
+    return payload.trim() || null;
+  }
+
+  if (typeof payload !== 'object' || payload === null) {
+    return null;
+  }
+
+  const record = payload as Record<string, unknown>;
+  const candidates = [record.text, record.content, record.message, record.summary];
+  const text = candidates.find(
+    (value): value is string => typeof value === 'string' && value.trim().length > 0,
+  );
+
+  return text?.trim() ?? null;
 }
 
 function RuntimeContext({

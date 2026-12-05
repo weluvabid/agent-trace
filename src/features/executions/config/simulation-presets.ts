@@ -1,3 +1,5 @@
+import type { ScenarioId } from './scenarios';
+
 export type SimulationPreset = 'healthy' | 'resilience' | 'human-control';
 
 export const simulationPresets: {
@@ -36,8 +38,8 @@ export const simulationPresets: {
 ];
 
 export type SimulationDraft = {
+  scenarioId: ScenarioId;
   executionCount: number;
-  inputText: string;
   seed: number;
   failureProbability: number;
   approvalProbability: number;

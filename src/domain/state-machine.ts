@@ -3,7 +3,7 @@ import type { ExecutionStatus } from './model';
 const TRANSITIONS: Readonly<Record<ExecutionStatus, readonly ExecutionStatus[]>> = {
   queued: ['running', 'cancelled'],
   running: ['waiting_approval', 'completed', 'failed', 'cancelled'],
-  waiting_approval: ['running', 'failed', 'cancelled'],
+  waiting_approval: ['running', 'completed', 'failed', 'cancelled'],
   completed: [],
   failed: [],
   cancelled: [],

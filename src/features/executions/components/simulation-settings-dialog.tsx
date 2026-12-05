@@ -1,14 +1,10 @@
 'use client';
 
 import type { Dispatch, SetStateAction } from 'react';
-import { ArrowUp, Play } from 'lucide-react';
+import { Info, Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupTextarea,
-} from '@/components/ui/input-group';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { agentScenarios, type ScenarioId } from '@/features/executions/config/scenarios';
 import { Input } from '@/components/ui/input';
 import {
   Field,
@@ -48,6 +44,7 @@ interface SimulationSettingsDialogProps {
   readonly onOpenChange: (open: boolean) => void;
   readonly onDraftChange: Dispatch<SetStateAction<SimulationDraft>>;
   readonly selectedPreset: SelectedPreset;
+  readonly onScenarioChange: (scenario: ScenarioId) => void;
   readonly onPresetSelect: (preset: SelectedPreset) => void;
   readonly onApply: () => void;
 }
@@ -59,10 +56,12 @@ export function SimulationSettingsDialog({
   onOpenChange,
   onDraftChange,
   selectedPreset,
+  onScenarioChange,
   onPresetSelect,
   onApply,
 }: SimulationSettingsDialogProps) {
   const setDraft = onDraftChange;
+  const selectedScenario = agentScenarios.find((scenario) => scenario.id === draft.scenarioId);
   const isLocalSimulation = provider === 'local_simulation';
 
   return (
@@ -74,8 +73,8 @@ export function SimulationSettingsDialog({
           </DialogTitle>
           <DialogDescription>
             {isLocalSimulation
-              ? 'Configure a reproducible local simulation before running the task.'
-              : 'Edit the task sent to Groq. The model selects tools and the runtime executes local fixtures.'}
+              ? 'Choose a scenario and configure a reproducible local simulation.'
+              : 'Choose a predefined scenario. Groq selects the available tools and the runtime executes local fixtures.'}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -88,40 +87,37 @@ export function SimulationSettingsDialog({
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-5 sm:p-6">
             <FieldGroup>
               <Field>
-                <FieldLabel htmlFor="agent-task">Agent task</FieldLabel>
-                <InputGroup className="flex-col items-stretch rounded-xl bg-muted/20 shadow-sm has-[[data-slot=input-group-control]:focus-visible]:ring-2 has-[[data-slot=input-group-control]:focus-visible]:ring-ring/30">
-                  <InputGroupTextarea
-                    id="agent-task"
-                    value={draft.inputText}
-                    onChange={(event) =>
-                      setDraft((current) => ({ ...current, inputText: event.target.value }))
-                    }
-                    maxLength={12000}
-                    rows={3}
-                    placeholder="Describe what you want the agent to accomplish..."
-                    aria-describedby="agent-task-description"
-                    className="max-h-48 min-h-28 px-4 py-4 text-base md:text-sm"
-                  />
-                  <InputGroupAddon align="block-end" className="justify-between border-t px-3 py-2">
-                    <span className="text-xs text-muted-foreground">
-                      {draft.inputText.length.toLocaleString()} / 12,000
-                    </span>
-                    <InputGroupButton
-                      type="submit"
-                      size="icon-sm"
-                      className="size-10 rounded-full"
-                      aria-label="Apply agent task"
-                      title="Apply agent task"
-                      disabled={!draft.inputText.trim()}
-                    >
-                      <ArrowUp className="size-4" />
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                </InputGroup>
-                <FieldDescription id="agent-task-description">
-                  Describe the objective the agent should complete.
-                </FieldDescription>
+                <FieldLabel htmlFor="agent-scenario">Scenario</FieldLabel>
+                <Select
+                  value={draft.scenarioId}
+                  onValueChange={(value) => onScenarioChange(value as ScenarioId)}
+                >
+                  <SelectTrigger id="agent-scenario">
+                    <SelectValue placeholder="Choose a scenario" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {agentScenarios
+                      .filter((scenario) => scenario.providers.includes(provider))
+                      .map((scenario) => (
+                        <SelectItem key={scenario.id} value={scenario.id}>
+                          {scenario.title}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
               </Field>
+              {selectedScenario ? (
+                <Alert>
+                  <Info />
+                  <AlertTitle>{selectedScenario.title}</AlertTitle>
+                  <AlertDescription>
+                    <p>{selectedScenario.description}</p>
+                    <p className="mt-2">
+                      Capabilities: {selectedScenario.capabilities.join(' · ')}
+                    </p>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
               {isLocalSimulation ? (
                 <>
                   <Field className="max-w-sm">
@@ -284,7 +280,7 @@ export function SimulationSettingsDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!draft.inputText.trim()}>
+            <Button type="submit">
               <Play className="mr-2 size-4" />
               {isLocalSimulation ? `Run ${draft.executionCount} runs` : 'Run with Groq'}
             </Button>

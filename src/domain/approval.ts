@@ -26,7 +26,7 @@ function assertUniqueEventId(events: readonly TraceEvent[], id: string): void {
 
 /**
  * Resolves a pending human approval without mutating the original execution or trace.
- * Approval is an append-only event; rejection cancels the execution.
+ * Approval is an append-only event; a rejection completes the workflow without performing the action.
  */
 export function resolveApproval(
   execution: Execution,
@@ -62,7 +62,26 @@ export function resolveApproval(
     payload: { approved, decision: approved ? 'approved' : 'rejected' },
   };
 
-  const nextStatus: ExecutionStatus = approved ? 'running' : 'cancelled';
+  const nextStatus: ExecutionStatus = approved ? 'running' : 'completed';
+  const nextEvents = [...events, resolution];
+
+  if (!approved) {
+    const outputId = `${execution.id}:approval-rejected-output`;
+
+    assertUniqueEventId(nextEvents, outputId);
+    nextEvents.push({
+      id: outputId,
+      executionId: execution.id,
+      sequence: nextSequence(nextEvents),
+      timestamp,
+      type: 'output',
+      parentEventId: resolution.id,
+      payload: {
+        text: 'The requested action was rejected and was not performed.',
+        decision: 'rejected',
+      },
+    });
+  }
 
   return {
     execution: {
@@ -70,7 +89,7 @@ export function resolveApproval(
       status: transitionExecution(execution.status, nextStatus),
       ...(approved ? {} : { completedAt: timestamp }),
     },
-    events: [...events, resolution],
+    events: nextEvents,
   };
 }
 

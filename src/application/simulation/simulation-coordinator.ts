@@ -404,19 +404,13 @@ export class SimulationCoordinator {
             ...current,
             execution: {
               ...current.execution,
-              status: transitionExecution(
-                current.execution.status,
-                approved ? 'running' : 'cancelled',
-              ),
-              ...(approved ? {} : { completedAt: resolvedAt }),
+              status: transitionExecution(current.execution.status, 'running'),
             },
             events: [...current.events, resolution],
           };
           await this.persistRecord(current, false);
 
-          if (!approved) throw new Error('Human approval was rejected.');
-
-          return true;
+          return approved;
         },
       );
     } finally {
@@ -696,11 +690,6 @@ export class SimulationCoordinator {
       if (command.type === RUNTIME_INTENTS.approvalResolve && pendingApproval) {
         this.pendingGroqApprovals.delete(command.executionId);
         pendingApproval(command.approved);
-        this.post({
-          type: RUNTIME_INTENTS.commandAccepted,
-          requestId: command.requestId,
-          executionId: command.executionId,
-        });
 
         return;
       }

@@ -1,38 +1,24 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import type { ExecutionProvider } from '@/domain/model';
 import { ExecutionGrid } from '@/components/execution-grid';
 import { ExecutionStatistics } from '@/features/executions/components/execution-statistics';
-import { SimulationSettingsDialog } from '@/features/executions/components/simulation-settings-dialog';
-import { useSimulationConfiguration } from '@/features/executions/hooks/use-simulation-configuration';
-import { useSimulationRuntime } from '@/hooks/use-simulation-runtime';
+import { useWorkspaceRuntime } from '@/components/workspace-runtime-provider';
 import { analysePopulation, wilsonInterval } from '@/runtime/statistics';
 
 export function ExecutionExplorer() {
-  const [provider, setProvider] = useState<ExecutionProvider>('local_simulation');
   const {
+    provider,
     records,
     busy,
     activeExecutionId,
     cancelPending,
     runtimeError,
     workspaceError,
-    startSimulation,
     cancelSimulation,
-  } = useSimulationRuntime();
-  const {
-    draft,
-    setDraft,
-    selectedPreset,
-    settingsOpen,
-    setSettingsOpen,
-    applyPreset,
-    openSettings,
-    applySettings,
-  } = useSimulationConfiguration();
+  } = useWorkspaceRuntime();
 
   const statistics = useMemo(() => analysePopulation(records), [records]);
   const completionInterval = useMemo(
@@ -47,44 +33,6 @@ export function ExecutionExplorer() {
   useEffect(() => {
     if (workspaceError) toast.error(workspaceError);
   }, [workspaceError]);
-
-  const runSimulation = (): void => {
-    applySettings();
-    startSimulation(provider === 'groq' ? 1 : draft.executionCount, {
-      provider,
-      inputText: draft.inputText,
-      seed: draft.seed,
-      failureProbability: draft.failureProbability,
-      approvalProbability: draft.approvalProbability,
-      maxRetries: draft.maxRetries,
-    });
-    toast.success(provider === 'groq' ? 'Groq execution submitted.' : 'Local execution submitted.');
-  };
-
-  const openNewTask = (nextProvider: ExecutionProvider): void => {
-    setProvider(nextProvider);
-    openSettings();
-  };
-
-  useEffect(() => {
-    const handleCreate = (event: Event): void => {
-      const action = (event as CustomEvent<string>).detail;
-
-      if (action === 'local-task') openNewTask('local_simulation');
-
-      if (action === 'groq-task') openNewTask('groq');
-    };
-
-    window.addEventListener('agenttrace:create', handleCreate);
-    const pending = window.sessionStorage.getItem('agenttrace:pending-create');
-
-    if (pending === 'local-task' || pending === 'groq-task') {
-      window.sessionStorage.removeItem('agenttrace:pending-create');
-      handleCreate(new CustomEvent('agenttrace:create', { detail: pending }));
-    }
-
-    return () => window.removeEventListener('agenttrace:create', handleCreate);
-  });
 
   return (
     <div className="flex min-h-full flex-col bg-background">
@@ -111,17 +59,6 @@ export function ExecutionExplorer() {
               </Button>
             ) : null}
           </section>
-
-          <SimulationSettingsDialog
-            open={settingsOpen}
-            provider={provider}
-            onOpenChange={setSettingsOpen}
-            draft={draft}
-            onDraftChange={setDraft}
-            selectedPreset={selectedPreset}
-            onPresetSelect={applyPreset}
-            onApply={runSimulation}
-          />
 
           <ExecutionStatistics statistics={statistics} />
 

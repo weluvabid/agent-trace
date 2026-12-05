@@ -18,7 +18,8 @@ export interface SimulationOptions {
 }
 
 const DEFAULT_OPTIONS: SimulationOptions = {
-  inputText: 'Research the refund policy and summarise the relevant evidence.',
+  inputText:
+    'Research the refund policy in the available local knowledge corpus and summarise the relevant evidence. Use only retrieved fixture evidence.',
   seed: 48291,
   failureProbability: 8,
   approvalProbability: 0,

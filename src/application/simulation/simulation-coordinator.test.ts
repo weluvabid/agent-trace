@@ -306,7 +306,7 @@ describe('SimulationCoordinator', () => {
     });
   });
 
-  it('records a rejected Groq approval and cancels the execution', async () => {
+  it('records a rejected Groq approval and completes the workflow', async () => {
     const simulateGroq: NonNullable<SimulationCoordinatorDependencies['simulateGroq']> = async (
       _input,
       _config,
@@ -346,7 +346,7 @@ describe('SimulationCoordinator', () => {
 
     const record = harness.records.get('execution-1');
 
-    expect(record?.execution.status).toBe('cancelled');
+    expect(record?.execution.status).toBe('completed');
     expect(record?.events.at(-1)).toMatchObject({
       type: 'approval_resolved',
       payload: { approved: false, decision: 'rejected' },

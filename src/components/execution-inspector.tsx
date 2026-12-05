@@ -32,6 +32,14 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
         eventCount={inspector.currentTrace.events.length}
         toolCallCount={inspector.toolCallCount}
         hasApprovalRequest={inspector.hasApprovalRequest}
+        approvalRejected={inspector.currentTrace.events.some(
+          (event) =>
+            event.type === 'approval_resolved' &&
+            typeof event.payload === 'object' &&
+            event.payload !== null &&
+            'approved' in event.payload &&
+            event.payload.approved === false,
+        )}
         canResolveApproval={inspector.canResolveApproval}
         canResume={inspector.canResume}
         pendingAction={inspector.pendingAction}

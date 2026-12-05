@@ -11,6 +11,7 @@ interface ExecutionOverviewProps {
   readonly eventCount: number;
   readonly toolCallCount: number;
   readonly hasApprovalRequest: boolean;
+  readonly approvalRejected: boolean;
   readonly canResolveApproval: boolean;
   readonly canResume: boolean;
   readonly pendingAction: boolean;
@@ -24,6 +25,7 @@ export function ExecutionOverview({
   eventCount,
   toolCallCount,
   hasApprovalRequest,
+  approvalRejected,
   canResolveApproval,
   canResume,
   pendingAction,
@@ -98,10 +100,12 @@ export function ExecutionOverview({
             ) : null}
             {!canResolveApproval && !canResume ? (
               <p className="text-sm text-muted-foreground">
-                {execution.status === 'cancelled'
-                  ? 'The request was rejected. This execution is cancelled.'
-                  : execution.status === 'completed'
-                    ? 'The approved execution has resumed and completed.'
+                {execution.status === 'completed'
+                  ? approvalRejected
+                    ? 'The request was rejected. The action was not performed.'
+                    : 'The approval workflow is complete. See the trace for the recorded decision.'
+                  : execution.status === 'cancelled'
+                    ? 'The execution was stopped.'
                     : execution.provider === 'groq' && execution.status === 'running'
                       ? 'Approval recorded. The agent is continuing execution.'
                       : 'No approval action is currently available.'}

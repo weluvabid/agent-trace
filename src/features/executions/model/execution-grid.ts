@@ -29,6 +29,20 @@ function outcomeLabel(record: SimulationRecord): string {
 
   if (record.execution.status === 'failed') return 'Execution failed';
 
+  const approvalResolution = [...record.events]
+    .reverse()
+    .find((event) => event.type === 'approval_resolved');
+
+  if (
+    approvalResolution &&
+    typeof approvalResolution.payload === 'object' &&
+    approvalResolution.payload !== null &&
+    'approved' in approvalResolution.payload &&
+    approvalResolution.payload.approved === false
+  ) {
+    return 'Approval rejected';
+  }
+
   if (record.events.some((event) => event.type === 'error')) return 'Recovered after tool error';
 
   if (record.events.some((event) => event.type === 'output')) return 'Output produced';

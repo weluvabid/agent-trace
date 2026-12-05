@@ -31,12 +31,14 @@ describe('approval lifecycle', () => {
     expect(events).toHaveLength(1);
   });
 
-  it('cancels a rejected execution and records the rejection', () => {
+  it('completes a rejected approval workflow and records the rejection', () => {
     const result = resolveApproval(execution, events, false, '2026-12-04T10:00:02.000Z');
 
-    expect(result.execution.status).toBe('cancelled');
+    expect(result.execution.status).toBe('completed');
     expect(result.execution.completedAt).toBe('2026-12-04T10:00:02.000Z');
     expect(result.events[1]?.payload).toEqual({ approved: false, decision: 'rejected' });
+    expect(result.events[2]?.type).toBe('output');
+    expect(result.events[2]?.payload).toMatchObject({ decision: 'rejected' });
   });
 
   it('completes only after an approved execution is explicitly resumed', () => {

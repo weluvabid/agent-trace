@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   simulationPresets,
   type SelectedPreset,
@@ -9,7 +9,7 @@ import {
 
 const INITIAL_DRAFT: SimulationDraft = {
   executionCount: 5,
-  inputText: 'Research the refund policy and summarise the relevant evidence.',
+  scenarioId: 'refund-policy-lookup',
   seed: 48291,
   failureProbability: 8,
   approvalProbability: 0,
@@ -22,7 +22,7 @@ export function useSimulationConfiguration() {
   const [selectedPreset, setSelectedPreset] = useState<SelectedPreset>('custom');
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const applyPreset = (preset: SelectedPreset): void => {
+  const applyPreset = useCallback((preset: SelectedPreset): void => {
     setSelectedPreset(preset);
 
     if (preset === 'custom') return;
@@ -40,14 +40,14 @@ export function useSimulationConfiguration() {
 
     setDraft(apply);
     setConfiguration(apply);
-  };
+  }, []);
 
-  const openSettings = (): void => {
+  const openSettings = useCallback((): void => {
     setDraft(configuration);
     setSettingsOpen(true);
-  };
+  }, [configuration]);
 
-  const applySettings = (): void => {
+  const applySettings = useCallback((): void => {
     setConfiguration(draft);
 
     const matchingPreset = simulationPresets.find(
@@ -59,7 +59,7 @@ export function useSimulationConfiguration() {
 
     setSelectedPreset(matchingPreset?.id ?? 'custom');
     setSettingsOpen(false);
-  };
+  }, [draft]);
 
   return {
     configuration,

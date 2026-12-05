@@ -14,4 +14,8 @@ describe('execution state machine', () => {
   it('allows approval resolution to resume execution', () => {
     expect(transitionExecution('waiting_approval', 'running')).toBe('running');
   });
+
+  it('allows a rejected approval workflow to complete', () => {
+    expect(transitionExecution('waiting_approval', 'completed')).toBe('completed');
+  });
 });

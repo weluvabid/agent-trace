@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { useEffect } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
+import { WorkspaceRuntimeProvider } from '@/components/workspace-runtime-provider';
+import { EvaluationWorkbench } from '@/components/evaluation-workbench';
 import {
   Activity,
   Bot,
@@ -122,24 +124,15 @@ function routeLabel(pathname: string): string {
 
 export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNode }>) {
   const pathname = usePathname();
-  const router = useRouter();
   const dispatchCreate = (action: string): void => {
-    const target = action === 'evaluation' || action === 'suite' ? '/evaluations' : '/';
-
-    if (pathname === target) {
-      window.dispatchEvent(new CustomEvent('agenttrace:create', { detail: action }));
-
-      return;
-    }
-
-    window.sessionStorage.setItem('agenttrace:pending-create', action);
-    router.push(target);
+    window.dispatchEvent(new CustomEvent('agenttrace:create', { detail: action }));
   };
   const activeLabel = routeLabel(pathname);
 
   return (
     <SidebarProvider>
       <WorkspaceRecoveryMonitor />
+      <EvaluationWorkbench dialogsOnly />
       <Sidebar
         collapsible="icon"
         variant="sidebar"
@@ -290,7 +283,9 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
             </div>
           </div>
         </header>
-        <div className="min-w-0 flex-1">{children}</div>
+        <div className="min-w-0 flex-1">
+          <WorkspaceRuntimeProvider>{children}</WorkspaceRuntimeProvider>
+        </div>
       </SidebarInset>
     </SidebarProvider>
   );

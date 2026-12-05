@@ -19,7 +19,7 @@ import {
   TERMINAL_EXECUTION_STATUSES,
 } from '@/features/evaluations/model';
 
-export function EvaluationWorkbench() {
+export function EvaluationWorkbench({ dialogsOnly = false }: { readonly dialogsOnly?: boolean }) {
   const {
     suites,
     results,
@@ -81,6 +81,8 @@ export function EvaluationWorkbench() {
   }, [persistenceError]);
 
   useEffect(() => {
+    if (!dialogsOnly) return;
+
     const handleCreate = (event: Event): void => {
       const action = (event as CustomEvent<string>).detail;
 
@@ -98,15 +100,9 @@ export function EvaluationWorkbench() {
     };
 
     window.addEventListener('agenttrace:create', handleCreate);
-    const pending = window.sessionStorage.getItem('agenttrace:pending-create');
-
-    if (pending === 'evaluation' || pending === 'suite') {
-      window.sessionStorage.removeItem('agenttrace:pending-create');
-      handleCreate(new CustomEvent('agenttrace:create', { detail: pending }));
-    }
 
     return () => window.removeEventListener('agenttrace:create', handleCreate);
-  }, []);
+  }, [dialogsOnly]);
 
   async function saveSuite(): Promise<void> {
     const name = draftName.trim();
@@ -208,7 +204,13 @@ export function EvaluationWorkbench() {
   }, []);
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-screen-2xl space-y-6 p-4 sm:p-6 lg:p-8">
+    <div
+      className={
+        dialogsOnly
+          ? 'hidden'
+          : 'mx-auto w-full min-w-0 max-w-screen-2xl space-y-6 p-4 sm:p-6 lg:p-8'
+      }
+    >
       <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs text-muted-foreground">QUALITY / EVALUATION</p>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Execution, TraceEvent } from './model';
-import { resolveApproval, resumeApprovedExecution } from './approval';
+import { canManuallyResumeExecution, resolveApproval, resumeApprovedExecution } from './approval';
 
 const execution: Execution = {
   id: 'ex_approval_test',
@@ -62,6 +62,23 @@ describe('approval lifecycle', () => {
     expect(() => resumeApprovedExecution(execution, events, '2026-12-04T10:00:03.000Z')).toThrow(
       /running/,
     );
+  });
+
+  it('does not expose manual resume for Groq executions that continue automatically', () => {
+    const groqExecution: Execution = {
+      ...execution,
+      provider: 'groq',
+      status: 'running',
+    };
+    const approved = resolveApproval(execution, events, true, '2026-12-04T10:00:02.000Z');
+
+    expect(canManuallyResumeExecution(groqExecution, approved.events)).toBe(false);
+  });
+
+  it('allows manual resume for approved local executions', () => {
+    const approved = resolveApproval(execution, events, true, '2026-12-04T10:00:02.000Z');
+
+    expect(canManuallyResumeExecution(approved.execution, approved.events)).toBe(true);
   });
 
   it('rejects approval when no request exists', () => {

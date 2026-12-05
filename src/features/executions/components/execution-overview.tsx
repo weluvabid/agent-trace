@@ -99,7 +99,9 @@ export function ExecutionOverview({
                   ? 'The request was rejected. This execution is cancelled.'
                   : execution.status === 'completed'
                     ? 'The approved execution has resumed and completed.'
-                    : 'No approval action is currently available.'}
+                    : execution.provider === 'groq' && execution.status === 'running'
+                      ? 'Approval recorded. The agent is continuing execution.'
+                      : 'No approval action is currently available.'}
               </p>
             ) : null}
             {actionError ? (

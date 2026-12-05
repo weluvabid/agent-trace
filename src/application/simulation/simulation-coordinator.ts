@@ -628,6 +628,21 @@ export class SimulationCoordinator {
         throw new Error(`Execution "${command.executionId}" was not found.`);
       }
 
+      // Groq resumes automatically inside the original worker continuation after
+      // approval. Ignore stale/manual resume commands instead of mutating its record.
+      if (
+        command.type === RUNTIME_INTENTS.simulationResume &&
+        record.execution.provider === 'groq'
+      ) {
+        this.post({
+          type: RUNTIME_INTENTS.commandAccepted,
+          requestId: command.requestId,
+          executionId: command.executionId,
+        });
+
+        return;
+      }
+
       const timestamp = this.dependencies.now();
       const result =
         command.type === RUNTIME_INTENTS.approvalResolve

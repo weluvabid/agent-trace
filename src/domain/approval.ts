@@ -124,3 +124,24 @@ export function resumeApprovedExecution(
     events: [...events, output],
   };
 }
+
+/**
+ * Groq executions resume inside their original worker continuation after approval.
+ * Only deterministic local executions require an explicit manual resume command.
+ */
+export function canManuallyResumeExecution(
+  execution: Execution,
+  events: readonly TraceEvent[],
+): boolean {
+  if (execution.provider === 'groq' || execution.status !== 'running') return false;
+
+  return events.some(
+    (event) =>
+      event.executionId === execution.id &&
+      event.type === 'approval_resolved' &&
+      typeof event.payload === 'object' &&
+      event.payload !== null &&
+      'approved' in event.payload &&
+      event.payload.approved === true,
+  );
+}

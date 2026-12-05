@@ -343,6 +343,29 @@ describe('SimulationCoordinator', () => {
     });
   });
 
+  it('ignores stale manual resume commands for Groq executions', async () => {
+    const harness = createHarness();
+    const completedGroqRecord = createRecord('execution-groq-completed');
+
+    harness.records.set('execution-groq-completed', {
+      ...completedGroqRecord,
+      execution: { ...completedGroqRecord.execution, provider: 'groq', isSimulated: false },
+    });
+
+    await harness.coordinator.handle({
+      type: RUNTIME_INTENTS.simulationResume,
+      requestId: 'e1b2c3d4-e5f6-4789-a012-123456789abc',
+      executionId: 'execution-groq-completed',
+    });
+
+    expect(harness.update).not.toHaveBeenCalled();
+    expect(harness.messages).toContainEqual({
+      type: RUNTIME_INTENTS.commandAccepted,
+      requestId: 'e1b2c3d4-e5f6-4789-a012-123456789abc',
+      executionId: 'execution-groq-completed',
+    });
+  });
+
   it('cancels the active execution and persists a cancellation event', async () => {
     // let coordinator: SimulationCoordinator | undefined;
     let cancellationSent = false;

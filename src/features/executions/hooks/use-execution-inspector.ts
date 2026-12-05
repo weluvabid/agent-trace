@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WORKSPACE_CHANNEL } from '@/config/channels';
 import { RUNTIME_INTENTS } from '@/config/intents';
+import { canManuallyResumeExecution } from '@/domain/approval';
 import type { Execution, TraceEvent, ReconstructedTrace } from '@/domain/model';
 import { indexedDbExecutionRepository } from '@/persistence/repository';
 import { reconstructTrace } from '@/trace-engine/reconstruct';
@@ -93,16 +94,7 @@ export function useExecutionInspector({
     (event) => event.type === 'approval_requested',
   );
   const canResolveApproval = execution.status === 'waiting_approval' && hasApprovalRequest;
-  const canResume =
-    execution.status === 'running' &&
-    currentTrace.events.some(
-      (event) =>
-        event.type === 'approval_resolved' &&
-        typeof event.payload === 'object' &&
-        event.payload !== null &&
-        'approved' in event.payload &&
-        event.payload.approved === true,
-    );
+  const canResume = canManuallyResumeExecution(execution, currentTrace.events);
 
   const handleApproval = useCallback(
     (approved: boolean): void => {

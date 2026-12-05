@@ -184,6 +184,58 @@ describe('Groq agent runtime', () => {
       ]),
     );
   });
+
+  it('treats reordered equivalent knowledge searches as duplicates', async () => {
+    const searchCall = (id: string, query: string) =>
+      completion({
+        model: 'test-model',
+        message: {
+          content: null,
+          tool_calls: [
+            {
+              id,
+              type: 'function',
+              function: { name: 'search_knowledge_base', arguments: JSON.stringify({ query }) },
+            },
+          ],
+        },
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+      });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(searchCall('search-1', 'annual subscription details'))
+      .mockResolvedValueOnce(searchCall('search-2', 'details subscription annual'))
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          message: { content: 'The annual subscription refund policy is available.' },
+          usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+        }),
+      );
+    const events: { type: string; payload: unknown }[] = [];
+
+    await executeGroqAgent({
+      input: 'Find the annual subscription details.',
+      config: { ...DEFAULT_SIMULATION_CONFIG, maxSteps: 4 },
+      executionId: 'execution-groq-semantic-search-guard',
+      signal: new AbortController().signal,
+      fetcher,
+      requestApproval: async () => true,
+      onEvent: async (event) => {
+        events.push(event);
+      },
+    });
+
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'tool_result',
+          payload: expect.objectContaining({ error: 'duplicate_tool_call' }),
+        }),
+      ]),
+    );
+  });
 });
 
 describe('Groq human approval', () => {

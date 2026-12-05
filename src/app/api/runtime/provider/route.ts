@@ -45,7 +45,7 @@ const groqTools = [
     function: {
       name: 'search_knowledge_base',
       description:
-        'Search the local knowledge-base fixture. Returns document IDs, titles and snippets; choose the most relevant document ID before calling fetch_document.',
+        'Search the local knowledge base using ranked full-text relevance. Results include scope, summary, score and snippet. Search once with a focused query, inspect ranked results, then fetch the most relevant document. Do not repeat equivalent searches.',
       parameters: {
         type: 'object',
         properties: { query: { type: 'string', minLength: 1, maxLength: 500 } },
@@ -59,7 +59,7 @@ const groqTools = [
     function: {
       name: 'fetch_document',
       description:
-        'Fetch exactly the document identified by documentId. The result documentId always matches the requested ID; unknown IDs return document_not_found. Do not repeat an identical request.',
+        'Fetch the full contents and metadata of exactly one document. Respect its scope and exclusions. Unknown IDs return document_not_found.',
       parameters: {
         type: 'object',
         properties: { documentId: { type: 'string', minLength: 1, maxLength: 128 } },

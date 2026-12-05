@@ -51,6 +51,7 @@ export interface Execution {
   readonly provider?: ExecutionProvider;
   readonly model?: string;
   readonly promptVersion?: string;
+  readonly instructionVersion?: string;
   readonly toolDefinitionVersion?: string;
   readonly providerConfigHash?: string;
 }

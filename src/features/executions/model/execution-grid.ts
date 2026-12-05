@@ -1,0 +1,76 @@
+import type { SimulationRecord } from '@/runtime/contracts';
+
+export interface ExecutionGridRow {
+  readonly id: string;
+  readonly record: SimulationRecord;
+  readonly status: string;
+  readonly durationMs: number | null;
+  readonly toolCount: number;
+  readonly eventCount: number;
+  readonly startedAt: number;
+  readonly outcome: string;
+}
+
+function durationMs(record: SimulationRecord): number | null {
+  if (!record.execution.completedAt) return null;
+
+  const duration =
+    Date.parse(record.execution.completedAt) - Date.parse(record.execution.startedAt);
+
+  return Number.isFinite(duration) && duration >= 0 ? duration : null;
+}
+
+function outcomeLabel(record: SimulationRecord): string {
+  if (record.execution.status === 'waiting_approval') return 'Approval required';
+
+  if (record.execution.status === 'failed') return 'Execution failed';
+
+  if (record.events.some((event) => event.type === 'error')) return 'Recovered after tool error';
+
+  if (record.events.some((event) => event.type === 'output')) return 'Output produced';
+
+  return 'No output';
+}
+
+export function buildExecutionGridRows(records: readonly SimulationRecord[]): ExecutionGridRow[] {
+  return records.map((record) => ({
+    id: record.execution.id,
+    record,
+    status: record.execution.status,
+    durationMs: durationMs(record),
+    toolCount: record.events.filter((event) => event.type === 'tool_call').length,
+    eventCount: record.events.length,
+    startedAt: Date.parse(record.execution.startedAt),
+    outcome: outcomeLabel(record),
+  }));
+}
+
+export function getExecutionStatusVariant(
+  status: string,
+): 'default' | 'secondary' | 'destructive' | 'outline' {
+  if (status === 'completed') return 'default';
+
+  if (status === 'failed') return 'destructive';
+
+  if (status === 'waiting_approval') return 'outline';
+
+  return 'secondary';
+}
+
+export function getExecutionGridPageItems(current: number, total: number): (number | 'ellipsis')[] {
+  if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1);
+
+  const pages = new Set([1, total, current, current - 1, current + 1, 2, total - 1]);
+  const sorted = [...pages].filter((page) => page >= 1 && page <= total).sort((a, b) => a - b);
+  const items: (number | 'ellipsis')[] = [];
+
+  for (const page of sorted) {
+    const previous = items.at(-1);
+
+    if (typeof previous === 'number' && page - previous > 1) items.push('ellipsis');
+
+    items.push(page);
+  }
+
+  return items;
+}

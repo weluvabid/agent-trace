@@ -28,7 +28,7 @@ export const DEFAULT_SIMULATION_CONFIG: SimulationConfig = Object.freeze({
   maxSteps: 24,
   behaviour: {
     toolFailureProbability: 0.08,
-    approvalProbability: 0.1,
+    approvalProbability: 0,
     meanToolLatencyMs: 420,
     latencySigma: 0.65,
     environmentDegradationProbability: 0.04,

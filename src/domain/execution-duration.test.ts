@@ -21,11 +21,7 @@ describe('getActiveExecutionDuration', () => {
     ];
 
     expect(
-      getActiveExecutionDuration(
-        '2026-12-05T10:00:00.000Z',
-        '2026-12-05T10:14:00.000Z',
-        events,
-      ),
+      getActiveExecutionDuration('2026-12-05T10:00:00.000Z', '2026-12-05T10:14:00.000Z', events),
     ).toBe(240_000);
   });
 
@@ -37,11 +33,7 @@ describe('getActiveExecutionDuration', () => {
     ];
 
     expect(
-      getActiveExecutionDuration(
-        '2026-12-05T10:00:00.000Z',
-        '2026-12-05T10:10:00.000Z',
-        events,
-      ),
+      getActiveExecutionDuration('2026-12-05T10:00:00.000Z', '2026-12-05T10:10:00.000Z', events),
     ).toBe(180_000);
   });
 

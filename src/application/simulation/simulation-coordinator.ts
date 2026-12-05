@@ -97,18 +97,26 @@ export class SimulationCoordinator {
       const owner = this.executionOwners.get(executionId);
 
       if (owner) {
+        // Only the owning worker can interrupt the in-flight provider request.
+        // The worker persists the terminal state from its normal cancellation path.
         this.activeRequests.set(owner, false);
         this.abortControllers.get(owner)?.abort();
         continue;
       }
 
+      const existing = await this.dependencies.repository.get(executionId);
+
+      // A running execution without a local owner belongs to another tab/worker.
+      // Never queue behind its execution lock: the owner receives this same
+      // BroadcastChannel message and is responsible for aborting and committing.
+      if (!existing || existing.execution.status === 'running') continue;
+
+      if (existing.execution.status !== 'waiting_approval') continue;
+
       await this.dependencies.withExecutionLock(executionId, async () => {
         const record = await this.dependencies.repository.get(executionId);
 
-        if (
-          !record ||
-          (record.execution.status !== 'running' && record.execution.status !== 'waiting_approval')
-        ) {
+        if (!record || record.execution.status !== 'waiting_approval') {
           return;
         }
 
@@ -546,7 +554,6 @@ export class SimulationCoordinator {
       this.activeRequests.delete(command.requestId);
       this.activeRecords.delete(command.requestId);
       this.abortControllers.delete(command.requestId);
-
 
       for (const [executionId, owner] of this.executionOwners) {
         if (owner === command.requestId) this.executionOwners.delete(executionId);

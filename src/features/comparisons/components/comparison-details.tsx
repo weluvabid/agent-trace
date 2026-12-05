@@ -185,17 +185,17 @@ export function ChangeGroup({
                     </div>
                   ) : toolInfo ? (
                     <div className="flex flex-wrap gap-1.5">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Badge variant="outline" className="font-medium">
-                              {toolInfo.label}
-                            </Badge>
-                          </TooltipTrigger>
-                          <TooltipContent className="max-w-[min(90vw,28rem)]">
-                            <p>{toolInfo.description}</p>
-                            <p className="mt-1 font-mono text-xs opacity-75">{change.value}</p>
-                          </TooltipContent>
-                        </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Badge variant="outline" className="font-medium">
+                            {toolInfo.label}
+                          </Badge>
+                        </TooltipTrigger>
+                        <TooltipContent className="max-w-[min(90vw,28rem)]">
+                          <p>{toolInfo.description}</p>
+                          <p className="mt-1 font-mono text-xs opacity-75">{change.value}</p>
+                        </TooltipContent>
+                      </Tooltip>
                     </div>
                   ) : (
                     <p className="break-all text-xs font-mono">{change.value}</p>

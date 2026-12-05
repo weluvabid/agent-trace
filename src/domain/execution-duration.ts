@@ -20,10 +20,12 @@ export function getActiveExecutionDuration(
 
   for (const event of events) {
     const timestamp = Date.parse(event.timestamp);
+
     if (!Number.isFinite(timestamp) || timestamp < started || timestamp > completed) continue;
 
     if (event.type === 'approval_requested') {
       if (waitingSince === undefined) waitingSince = timestamp;
+
       continue;
     }
 

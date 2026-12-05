@@ -12,7 +12,7 @@ const INITIAL_DRAFT: SimulationDraft = {
   inputText: 'Research the refund policy and summarise the relevant evidence.',
   seed: 48291,
   failureProbability: 8,
-  approvalProbability: 10,
+  approvalProbability: 0,
   maxRetries: 2,
 };
 

@@ -83,11 +83,7 @@ export function getExecutionDuration(scenario: ExecutionViewModel): number | und
     return undefined;
   }
 
-  return getActiveExecutionDuration(
-    scenario.execution.startedAt,
-    completedAt,
-    scenario.events,
-  );
+  return getActiveExecutionDuration(scenario.execution.startedAt, completedAt, scenario.events);
 }
 
 export function formatEvaluationTimestamp(value: string): string {

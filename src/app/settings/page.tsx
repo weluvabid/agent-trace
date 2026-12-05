@@ -111,6 +111,8 @@ export default function SettingsPage() {
         .map((record) => record.execution.id);
       const channel = new BroadcastChannel(WORKSPACE_CHANNEL);
 
+      // Every tab broadcasts to its worker; only the owning worker aborts an active run.
+      // The loop below waits for the owner's durable terminal commit in IndexedDB.
       channel.postMessage({ type: 'workspace-stop-active-executions', executionIds });
       channel.close();
 

@@ -173,6 +173,7 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
         signal: options.signal,
       },
       options.signal,
+      options.config.behaviour.retryPolicy.maxRetries,
     );
     const durationMs = Date.now() - startedAt;
     const body: unknown = await response.json().catch(() => null);
@@ -301,7 +302,7 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
 
         if (call.function.name === 'request_human_approval') {
           throw new Error(
-            'This agent has no approval-gated action available. Human approval cannot be requested for research tasks.',
+            'No such action is exposed by this agent.',
           );
         }
 
@@ -363,15 +364,19 @@ async function fetchGroqWithRetry(
   fetcher: typeof fetch,
   init: RequestInit,
   signal: AbortSignal,
+  configuredRetries: number,
 ): Promise<Response> {
-  const maxRetries = 3;
+  // Three total attempts at most (initial attempt plus two retries).
+  const maxRetries = Math.min(configuredRetries, 2);
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     if (signal.aborted) throw new DOMException('Execution cancelled.', 'AbortError');
 
     try {
       const response = await fetcher('/api/runtime/provider', init);
+
       if (response.status !== 429 && response.status < 500) return response;
+
       if (attempt === maxRetries) return response;
 
       const retryAfter = Number(response.headers.get('retry-after'));
@@ -379,12 +384,15 @@ async function fetchGroqWithRetry(
         Number.isFinite(retryAfter) && retryAfter > 0
           ? Math.min(retryAfter * 1_000, 5_000)
           : Math.min(250 * 2 ** attempt, 2_000);
+
       await abortableDelay(delayMs, signal);
     } catch (error) {
       if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
         throw error;
       }
+
       if (attempt === maxRetries) throw error;
+
       await abortableDelay(Math.min(250 * 2 ** attempt, 2_000), signal);
     }
   }
@@ -396,6 +404,7 @@ function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(new DOMException('Execution cancelled.', 'AbortError'));
+
       return;
     }
 
@@ -407,6 +416,7 @@ function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void
       clearTimeout(timeout);
       reject(new DOMException('Execution cancelled.', 'AbortError'));
     };
+
     signal.addEventListener('abort', onAbort, { once: true });
   });
 }

@@ -38,7 +38,9 @@ export function CopyButton({
       size="icon-sm"
       aria-label={`${label} to clipboard`}
       title={`${label} to clipboard`}
-      onClick={() => void handleCopy()}
+      onClick={() => {
+        handleCopy().catch(() => undefined);
+      }}
     >
       {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
     </Button>

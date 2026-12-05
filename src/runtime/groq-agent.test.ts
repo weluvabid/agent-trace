@@ -253,7 +253,9 @@ describe('Groq approval policy', () => {
       executionId: 'execution-groq-read-only-refund-research',
       signal: new AbortController().signal,
       fetcher,
-      onEvent: async (event) => { events.push(event); },
+      onEvent: async (event) => {
+        events.push(event);
+      },
     });
 
     expect(events.some((event) => event.type === 'approval_requested')).toBe(false);
@@ -266,26 +268,30 @@ describe('Groq approval policy', () => {
         model: 'test-model',
         message: {
           content: null,
-          tool_calls: [{
-            id: 'approval-call',
-            type: 'function',
-            function: {
-              name: 'request_human_approval',
-              arguments: JSON.stringify({ reason: 'Research', requestedAction: 'Read policy' }),
+          tool_calls: [
+            {
+              id: 'approval-call',
+              type: 'function',
+              function: {
+                name: 'request_human_approval',
+                arguments: JSON.stringify({ reason: 'Research', requestedAction: 'Read policy' }),
+              },
             },
-          }],
+          ],
         },
         usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
       }),
     );
 
-    await expect(executeGroqAgent({
-      input: 'Research the refund policy.',
-      config: DEFAULT_SIMULATION_CONFIG,
-      executionId: 'execution-groq-invalid-approval',
-      signal: new AbortController().signal,
-      fetcher,
-      onEvent: async () => undefined,
-    })).rejects.toThrow('No such action is exposed by this agent');
+    await expect(
+      executeGroqAgent({
+        input: 'Research the refund policy.',
+        config: DEFAULT_SIMULATION_CONFIG,
+        executionId: 'execution-groq-invalid-approval',
+        signal: new AbortController().signal,
+        fetcher,
+        onEvent: async () => undefined,
+      }),
+    ).rejects.toThrow('No such action is exposed by this agent');
   });
 });

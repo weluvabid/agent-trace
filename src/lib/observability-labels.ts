@@ -88,7 +88,8 @@ export function parseToolEvidence(value: string): readonly string[] {
 
   const uniqueNames = [...new Set(names)];
 
-  return uniqueNames.length > 0 && uniqueNames.every((name) => Object.hasOwn(TOOL_PRESENTATION, name))
+  return uniqueNames.length > 0 &&
+    uniqueNames.every((name) => Object.hasOwn(TOOL_PRESENTATION, name))
     ? uniqueNames
     : [];
 }

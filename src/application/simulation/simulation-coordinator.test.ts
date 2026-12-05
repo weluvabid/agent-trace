@@ -102,10 +102,11 @@ function startCommand(
 }
 
 describe('SimulationCoordinator', () => {
-  it('stops explicitly selected persisted executions without deleting their trace', async () => {
+  it('cancels approval waiters locally and leaves foreign running executions to their owner', async () => {
     const harness = createHarness();
     const running = createRecord('execution-running');
     const waiting = createRecord('execution-waiting');
+
     harness.records.set(running.execution.id, {
       ...running,
       execution: { ...running.execution, status: 'running', completedAt: undefined },
@@ -117,15 +118,16 @@ describe('SimulationCoordinator', () => {
 
     await harness.coordinator.stopExecutions([running.execution.id, waiting.execution.id]);
 
-    for (const executionId of [running.execution.id, waiting.execution.id]) {
-      const record = harness.records.get(executionId);
-      expect(record?.execution.status).toBe('cancelled');
-      expect(record?.events).toHaveLength(3);
-      expect(record?.events.at(-1)).toMatchObject({
-        type: 'error',
-        payload: { code: 'SIMULATION_CANCELLED', source: 'workspace_stop' },
-      });
-    }
+    expect(harness.records.get(running.execution.id)?.execution.status).toBe('running');
+
+    const cancelled = harness.records.get(waiting.execution.id);
+
+    expect(cancelled?.execution.status).toBe('cancelled');
+    expect(cancelled?.events).toHaveLength(3);
+    expect(cancelled?.events.at(-1)).toMatchObject({
+      type: 'error',
+      payload: { code: 'SIMULATION_CANCELLED', source: 'workspace_stop' },
+    });
   });
   it('persists running checkpoints and the terminal record before accepting a request', async () => {
     const harness = createHarness();

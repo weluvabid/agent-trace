@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Activity,
@@ -49,6 +50,46 @@ import {
   SidebarSeparator,
   SidebarTrigger,
 } from '@/components/ui/sidebar';
+import { recoverStaleExecutions } from '@/persistence/database';
+
+function WorkspaceRecoveryMonitor() {
+  useEffect(() => {
+    let stopped = false;
+    let running = false;
+
+    const check = async (): Promise<void> => {
+      if (stopped || running || document.visibilityState === 'hidden') return;
+
+      running = true;
+
+      try {
+        await recoverStaleExecutions();
+      } catch {
+        // Recovery is best-effort here; the next low-priority pass retries it.
+      } finally {
+        running = false;
+      }
+    };
+
+    const interval = window.setInterval(() => {
+      check().catch(() => undefined);
+    }, 15_000);
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'visible') check().catch(() => undefined);
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    check().catch(() => undefined);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
+
+  return null;
+}
 
 const navigation = [
   { href: '/', label: 'Executions', icon: Activity },
@@ -91,6 +132,7 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
 
   return (
     <SidebarProvider>
+      <WorkspaceRecoveryMonitor />
       <Sidebar
         collapsible="icon"
         variant="sidebar"

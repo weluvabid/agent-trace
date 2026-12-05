@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RUNTIME_INTENTS } from '@/config/intents';
 import { WORKSPACE_LABELS } from '@/config/labels';
-import { recoverStaleExecutions } from '@/persistence/database';
 import { DEFAULT_SIMULATION_CONFIG } from '@/runtime/contracts';
 import type { RuntimeMessage } from '@/runtime/contracts';
 import { SimulationWorkerClient } from '@/runtime/worker-client';
@@ -22,7 +21,7 @@ const DEFAULT_OPTIONS: SimulationOptions = {
   inputText: 'Research the refund policy and summarise the relevant evidence.',
   seed: 48291,
   failureProbability: 8,
-  approvalProbability: 10,
+  approvalProbability: 0,
   maxRetries: 2,
 };
 
@@ -109,18 +108,7 @@ export function useSimulationRuntime() {
       }
     });
 
-    const recoveryInterval = window.setInterval(() => {
-      void recoverStaleExecutions()
-        .then((recovered) => (recovered > 0 ? refresh() : undefined))
-        .catch((cause: unknown) => {
-          setRuntimeError(
-            cause instanceof Error ? cause.message : WORKSPACE_LABELS.recoverExecutionsError,
-          );
-        });
-    }, 15_000);
-
     return () => {
-      window.clearInterval(recoveryInterval);
       unsubscribe();
       worker.dispose();
       workerRef.current = null;

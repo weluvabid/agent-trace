@@ -15,11 +15,13 @@ export interface ExecutionGridRow {
 function durationMs(record: SimulationRecord): number | null {
   if (!record.execution.completedAt) return null;
 
-  return getActiveExecutionDuration(
-    record.execution.startedAt,
-    record.execution.completedAt,
-    record.events,
-  ) ?? null;
+  return (
+    getActiveExecutionDuration(
+      record.execution.startedAt,
+      record.execution.completedAt,
+      record.events,
+    ) ?? null
+  );
 }
 
 function outcomeLabel(record: SimulationRecord): string {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   useTable,
   type ColumnDef,
@@ -83,152 +83,38 @@ import {
   formatAssertionType,
   formatExecutionStatus,
   formatToolName,
-  formatTraceEventType,
   parseToolEvidence,
   TOOL_PRESENTATION,
 } from '@/lib/observability-labels';
 import type { ExecutionViewModel } from '@/runtime/contracts';
 import { useExecutionRecords } from '@/hooks/use-execution-records';
-import { addWorkspaceRecord, listWorkspaceRecords } from '@/persistence/workspace';
 import { evaluateExecution, MAX_EVALUATION_ASSERTIONS } from '@/evaluation/evaluate';
 import { initialEvaluationSuites } from '@/evaluation/suites';
-import type {
-  Assertion,
-  EvaluationResult,
-  EvaluationSuite,
-  ExecutionStatus,
-  TraceEventType,
-} from '@/domain/model';
-
-type AssertionType = Assertion['type'];
-
-const assertionTypes: readonly AssertionType[] = [
-  'required_tool',
-  'forbidden_tool',
-  'required_event',
-  'max_duration',
-  'output_contains',
-];
-const eventTypes: readonly TraceEventType[] = [
-  'input',
-  'planning',
-  'context_retrieval',
-  'tool_call',
-  'tool_result',
-  'reasoning_summary',
-  'approval_requested',
-  'approval_resolved',
-  'output',
-  'error',
-];
-
-function newAssertion(type: AssertionType): Assertion {
-  switch (type) {
-    case 'required_tool':
-      return { type, tool: 'search_knowledge_base' };
-    case 'forbidden_tool':
-      return { type, tool: 'delete_account' };
-    case 'required_event':
-      return { type, event: 'output' };
-    case 'max_duration':
-      return { type, milliseconds: 5_000 };
-    case 'output_contains':
-      return { type, value: 'required phrase' };
-  }
-}
-
-function isAssertionValid(assertion: Assertion): boolean {
-  switch (assertion.type) {
-    case 'required_tool':
-    case 'forbidden_tool':
-      return assertion.tool.trim().length > 0;
-    case 'required_event':
-      return eventTypes.includes(assertion.event);
-    case 'max_duration':
-      return Number.isFinite(assertion.milliseconds) && assertion.milliseconds >= 0;
-    case 'output_contains':
-      return assertion.value.trim().length > 0;
-  }
-}
-
-function assertionValue(assertion: Assertion): string {
-  switch (assertion.type) {
-    case 'required_tool':
-    case 'forbidden_tool':
-      return formatToolName(assertion.tool);
-    case 'required_event':
-      return formatTraceEventType(assertion.event);
-    case 'max_duration':
-      return `${assertion.milliseconds} ms`;
-    case 'output_contains':
-      return assertion.value;
-  }
-}
-
-const terminalStatuses = new Set<ExecutionStatus>(['completed', 'failed', 'cancelled']);
-
-function durationOf(scenario: ExecutionViewModel): number | undefined {
-  const { completedAt, status } = scenario.execution;
-
-  if (!terminalStatuses.has(status) || !completedAt) {
-    return undefined;
-  }
-
-  const duration = Date.parse(completedAt) - Date.parse(scenario.execution.startedAt);
-
-  return Number.isFinite(duration) && duration >= 0 ? duration : undefined;
-}
-
-function timestampLabel(value: string): string {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
-    new Date(value),
-  );
-}
-
-interface EvaluationHistoryRow {
-  readonly id: string;
-  readonly result: EvaluationResult;
-  readonly status: 'passed' | 'failed';
-  readonly executionId: string;
-  readonly suite: string;
-  readonly suiteVersion: number;
-  readonly assertionScore: string;
-  readonly agentVersion: string;
-  readonly evaluatedAt: number;
-}
-
-const evaluationStatuses = ['passed', 'failed'] as const;
-
-function pageItems(current: number, total: number): (number | 'ellipsis')[] {
-  if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1);
-
-  const pages = new Set([1, total, current, current - 1, current + 1, 2, total - 1]);
-  const sorted = [...pages].filter((page) => page >= 1 && page <= total).sort((a, b) => a - b);
-  const items: (number | 'ellipsis')[] = [];
-
-  for (const page of sorted) {
-    const previous = items.at(-1);
-
-    if (typeof previous === 'number' && page - previous > 1) items.push('ellipsis');
-
-    items.push(page);
-  }
-
-  return items;
-}
-
-function evaluationSuiteKey(result: EvaluationResult): string {
-  return `${result.suiteId}:v${result.suiteVersion}`;
-}
-
-function evaluationSuiteLabel(key: string, results: readonly EvaluationResult[]): string {
-  const result = results.find((item) => evaluationSuiteKey(item) === key);
-
-  return result ? `${result.suiteSnapshot?.name ?? result.suiteId} · v${result.suiteVersion}` : key;
-}
+import type { Assertion, EvaluationSuite } from '@/domain/model';
+import { AssertionEditor } from '@/features/evaluations/components/assertion-editor';
+import { useEvaluationWorkspace } from '@/features/evaluations/hooks/use-evaluation-workspace';
+import {
+  assertionValue,
+  createAssertion,
+  EVALUATION_STATUSES,
+  evaluationSuiteKey,
+  evaluationSuiteLabel,
+  formatEvaluationTimestamp,
+  getExecutionDuration,
+  getHistoryPageItems,
+  isAssertionValid,
+  TERMINAL_EXECUTION_STATUSES,
+  type EvaluationHistoryRow,
+} from '@/features/evaluations/model';
 
 export function EvaluationWorkbench() {
-  const [suites, setSuites] = useState<readonly EvaluationSuite[]>(initialEvaluationSuites);
+  const {
+    suites,
+    results,
+    error: workspaceLoadError,
+    saveSuite: persistSuite,
+    saveResult: persistResult,
+  } = useEvaluationWorkspace();
   const [suiteKey, setSuiteKey] = useState(
     `${initialEvaluationSuites[0].id}:v${initialEvaluationSuites[0].version}`,
   );
@@ -241,7 +127,6 @@ export function EvaluationWorkbench() {
   const [assertionsOpen, setAssertionsOpen] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [draftAssertions, setDraftAssertions] = useState<readonly Assertion[]>([]);
-  const [results, setResults] = useState<readonly EvaluationResult[]>([]);
   const [activeResultId, setActiveResultId] = useState<string>();
   const [localPersistenceError, setLocalPersistenceError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -257,52 +142,11 @@ export function EvaluationWorkbench() {
     { id: 'evaluatedAt', desc: true },
   ]);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    Promise.all([
-      listWorkspaceRecords<{ id: string; suite: EvaluationSuite }>('evaluationSuites'),
-      listWorkspaceRecords<EvaluationResult>('evaluationResults'),
-    ])
-      .then(([storedSuites, storedResults]) => {
-        if (cancelled) return;
-
-        if (storedSuites.length) {
-          const restored = storedSuites.map((item) => item.suite);
-          const suiteMap = new Map(
-            [...initialEvaluationSuites, ...restored].map((item) => [
-              `${item.id}:v${item.version}`,
-              item,
-            ]),
-          );
-
-          setSuites([...suiteMap.values()]);
-        }
-
-        setResults(
-          storedResults.sort(
-            (left, right) => Date.parse(right.evaluatedAt) - Date.parse(left.evaluatedAt),
-          ),
-        );
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) {
-          setLocalPersistenceError(
-            cause instanceof Error ? cause.message : 'Unable to load the local workspace.',
-          );
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const executionId = records.some((record) => record.execution.id === selectedExecutionId)
     ? selectedExecutionId
-    : ((records.find((record) => terminalStatuses.has(record.execution.status)) ?? records[0])
+    : ((records.find((record) => TERMINAL_EXECUTION_STATUSES.has(record.execution.status)) ?? records[0])
         ?.execution.id ?? '');
-  const persistenceError = executionLoadError ?? localPersistenceError;
+  const persistenceError = executionLoadError ?? workspaceLoadError ?? localPersistenceError;
   const suite = suites.find((item) => `${item.id}:v${item.version}` === suiteKey) ?? suites[0];
   const storedRecord = records.find((item) => item.execution.id === executionId);
   const scenario: ExecutionViewModel = storedRecord
@@ -326,7 +170,7 @@ export function EvaluationWorkbench() {
         },
         events: [],
       };
-  const duration = storedRecord ? durationOf(scenario) : undefined;
+  const duration = storedRecord ? getExecutionDuration(scenario) : undefined;
   const activeResult = results.find((result) => result.id === activeResultId);
   const passCount = results.filter((result) => result.passed).length;
   const historySuiteOptions = useMemo(
@@ -423,7 +267,7 @@ export function EvaluationWorkbench() {
             className="whitespace-nowrap text-xs text-muted-foreground"
             dateTime={row.original.result.evaluatedAt}
           >
-            {timestampLabel(row.original.result.evaluatedAt)}
+            {formatEvaluationTimestamp(row.original.result.evaluatedAt)}
           </time>
         ),
         size: 175,
@@ -478,7 +322,7 @@ export function EvaluationWorkbench() {
     (safeHistoryPageIndex + 1) * historyPagination.pageSize,
     historyRows.length,
   );
-  const historyPages = pageItems(safeHistoryPageIndex + 1, historyPageCount);
+  const historyPages = getHistoryPageItems(safeHistoryPageIndex + 1, historyPageCount);
   const changeHistoryPage = (page: number): void => {
     setHistoryPagination((current) => ({ ...current, pageIndex: page - 1 }));
   };
@@ -504,10 +348,7 @@ export function EvaluationWorkbench() {
     setLocalPersistenceError(null);
 
     try {
-      await addWorkspaceRecord('evaluationSuites', {
-        id: `${nextSuite.id}:v${nextSuite.version}`,
-        suite: nextSuite,
-      });
+      await persistSuite(nextSuite);
     } catch (cause) {
       setLocalPersistenceError(
         cause instanceof Error ? cause.message : 'Unable to save evaluation suite.',
@@ -516,7 +357,6 @@ export function EvaluationWorkbench() {
       return;
     }
 
-    setSuites((current) => [...current, nextSuite]);
     setSuiteKey(`${nextSuite.id}:v${nextSuite.version}`);
     setCreating(false);
     setCreatingVersion(false);
@@ -551,7 +391,7 @@ export function EvaluationWorkbench() {
     setLocalPersistenceError(null);
 
     try {
-      await addWorkspaceRecord('evaluationResults', result);
+      await persistResult(result);
     } catch (cause) {
       setLocalPersistenceError(
         cause instanceof Error ? cause.message : 'Unable to persist evaluation result.',
@@ -560,7 +400,6 @@ export function EvaluationWorkbench() {
       return;
     }
 
-    setResults((current) => [result, ...current]);
     setHistoryPagination((current) => ({ ...current, pageIndex: 0 }));
     setActiveResultId(result.id);
   }
@@ -587,7 +426,7 @@ export function EvaluationWorkbench() {
             className="w-full sm:w-auto"
             onClick={() => {
               setDraftName('New evaluation suite');
-              setDraftAssertions([newAssertion('required_event')]);
+              setDraftAssertions([createAssertion('required_event')]);
               setCreatingVersion(false);
               setCreating(true);
             }}
@@ -732,7 +571,7 @@ export function EvaluationWorkbench() {
                         setDraftAssertions((current) =>
                           current.length >= MAX_EVALUATION_ASSERTIONS
                             ? current
-                            : [...current, newAssertion('required_event')],
+                            : [...current, createAssertion('required_event')],
                         )
                       }
                     >
@@ -954,7 +793,7 @@ export function EvaluationWorkbench() {
                   <h3 className="text-sm font-semibold">Evaluation result</h3>
                   <p className="text-xs text-muted-foreground">
                     {activeResult
-                      ? `${activeResult.suiteId} · v${activeResult.suiteVersion} · ${timestampLabel(activeResult.evaluatedAt)}`
+                      ? `${activeResult.suiteId} · v${activeResult.suiteVersion} · ${formatEvaluationTimestamp(activeResult.evaluatedAt)}`
                       : 'Run the selected suite to inspect assertion-level evidence.'}
                   </p>
                 </div>
@@ -1253,7 +1092,7 @@ export function EvaluationWorkbench() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">All results</SelectItem>
-                      {evaluationStatuses.map((status) => (
+                      {EVALUATION_STATUSES.map((status) => (
                         <SelectItem key={status} value={status}>
                           {status === 'passed' ? 'Passed' : 'Failed'}
                         </SelectItem>
@@ -1446,82 +1285,6 @@ export function EvaluationWorkbench() {
         <ShieldCheck className="mr-1 inline size-3.5" /> Evaluations use recorded trace evidence
         only. No provider calls or model-generated judgements.
       </p>
-    </div>
-  );
-}
-
-function AssertionEditor({
-  assertion,
-  onChange,
-  onRemove,
-}: {
-  assertion: Assertion;
-  onChange: (assertion: Assertion) => void;
-  onRemove: () => void;
-}) {
-  return (
-    <div className="grid gap-2 rounded-md border p-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto] sm:items-center">
-      <Select
-        value={assertion.type}
-        onValueChange={(value) => onChange(newAssertion(value as AssertionType))}
-      >
-        <SelectTrigger aria-label="Assertion type">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {assertionTypes.map((type) => (
-            <SelectItem key={type} value={type}>
-              {formatAssertionType(type)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {assertion.type === 'required_event' ? (
-        <Select
-          value={assertion.event}
-          onValueChange={(value) => onChange({ ...assertion, event: value as TraceEventType })}
-        >
-          <SelectTrigger aria-label="Required event type">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {eventTypes.map((type) => (
-              <SelectItem key={type} value={type}>
-                {formatTraceEventType(type)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      ) : assertion.type === 'max_duration' ? (
-        <Input
-          aria-label="Maximum duration in milliseconds"
-          type="number"
-          min="0"
-          value={assertion.milliseconds}
-          onChange={(event) => onChange({ ...assertion, milliseconds: Number(event.target.value) })}
-        />
-      ) : (
-        <Input
-          aria-label={assertion.type === 'output_contains' ? 'Required output text' : 'Tool name'}
-          value={assertion.type === 'output_contains' ? assertion.value : assertion.tool}
-          onChange={(event) =>
-            onChange(
-              assertion.type === 'output_contains'
-                ? { ...assertion, value: event.target.value }
-                : { ...assertion, tool: event.target.value },
-            )
-          }
-        />
-      )}
-      <Button
-        type="button"
-        size="icon"
-        variant="ghost"
-        aria-label="Remove assertion"
-        onClick={onRemove}
-      >
-        <X className="size-4" />
-      </Button>
     </div>
   );
 }

@@ -3,15 +3,18 @@ import { Check, Info, ShieldAlert } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { compareEvaluations } from '@/comparison/compare';
 import type { EvaluationSuite, TraceEvent } from '@/domain/model';
-import {
-  formatDuration,
-  formatExecutionDate,
-  shortExecutionId,
-} from '@/features/comparisons/formatters';
+import { formatDuration, formatExecutionDate } from '@/features/comparisons/formatters';
 import {
   EVENT_PRESENTATION,
   TOOL_PRESENTATION,
@@ -56,44 +59,45 @@ export function RunCard({
   readonly duration: number;
   readonly label: string;
 }) {
+  const receiptRows = [
+    ['Agent', run.agentName],
+    ['Agent identity', run.agentVersionId],
+    ['Execution', run.execution.id],
+    ['Status', formatExecutionStatus(run.execution.status)],
+    ['Started', formatExecutionDate(run.execution.startedAt)],
+    ['Configuration', run.configurationHash],
+    ['Algorithm', `v${run.agentVersion}`],
+    ['Duration', `${formatDuration(duration)} simulated elapsed`],
+    ['Events', String(run.events.length)],
+    ['Tool calls', String(run.events.filter((event) => event.type === 'tool_call').length)],
+  ] as const;
+
   return (
     <Card className="gap-3 py-4">
       <CardHeader className="flex flex-row items-center justify-between pb-0">
-        <CardTitle className="text-sm">{label}</CardTitle>
+        <CardTitle className="text-base">{label}</CardTitle>
         <Badge variant={label === 'Baseline' ? 'secondary' : 'outline'}>
           {label === 'Baseline' ? 'Reference' : 'Under review'}
         </Badge>
       </CardHeader>
-      <CardContent className="min-w-0">
-        <p className="text-lg font-semibold">{run.agentName}</p>
-        <p className="mt-1 break-words font-mono text-xs text-muted-foreground">
-          Simulation algorithm v{run.agentVersion}
-        </p>
-        <p className="mt-1 break-all text-xs text-muted-foreground">
-          Agent identity: <span className="font-mono">{run.agentVersionId}</span>
-        </p>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <p className="mt-3 w-fit max-w-full cursor-help truncate font-mono text-xs text-muted-foreground">
-              {shortExecutionId(run.execution.id)}
-            </p>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-[min(90vw,36rem)] break-all font-mono">
-            {run.execution.id}
-          </TooltipContent>
-        </Tooltip>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {formatExecutionStatus(run.execution.status)} ·{' '}
-          {formatExecutionDate(run.execution.startedAt)}
-        </p>
-        <p className="mt-2 break-all text-xs text-muted-foreground">
-          Configuration {run.configurationHash}
-        </p>
-        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          <span>{run.events.length} events</span>
-          <span>{formatDuration(duration)} simulated elapsed</span>
-          <span>{run.events.filter((event) => event.type === 'tool_call').length} tool calls</span>
-        </div>
+      <CardContent>
+        <dl className="divide-y">
+          {receiptRows.map(([name, value]) => (
+            <div
+              key={name}
+              className="grid min-w-0 grid-cols-1 gap-1 py-3 sm:grid-cols-[minmax(8rem,0.7fr)_minmax(0,1.3fr)] sm:items-center sm:gap-4"
+            >
+              <dt className="text-sm text-muted-foreground">{name}</dt>
+              <dd className="min-w-0 truncate text-sm font-medium" title={value}>
+                {name === 'Execution' || name === 'Agent identity' || name === 'Configuration' ? (
+                  <span className="font-mono">{value}</span>
+                ) : (
+                  value
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
       </CardContent>
     </Card>
   );
@@ -164,44 +168,25 @@ export function ChangeGroup({
                   {eventInfo ? (
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className="truncate text-xs font-medium">{eventInfo.label}</span>
-                      <span className="hidden sm:inline-flex">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <button
-                              type="button"
-                              aria-label={`About ${eventInfo.label}`}
-                              className="text-muted-foreground hover:text-foreground"
-                            >
-                              <Info className="size-3.5" />
-                            </button>
-                          </TooltipTrigger>
-                          <TooltipContent className="max-w-[min(90vw,28rem)]">
-                            <p>{eventInfo.description}</p>
-                            <p className="mt-1 font-mono text-xs opacity-75">{change.value}</p>
-                          </TooltipContent>
-                        </Tooltip>
-                      </span>
-                      <span className="sm:hidden">
-                        <Popover>
-                          <PopoverTrigger asChild>
+                      <span>
+                        <Dialog>
+                          <DialogTrigger asChild>
                             <button
                               type="button"
                               aria-label={`About ${eventInfo.label}`}
                               className="text-muted-foreground"
                             >
-                              <Info className="size-3.5" />
+                              <Info className="size-4" />
                             </button>
-                          </PopoverTrigger>
-                          <PopoverContent align="start" className="max-w-[min(90vw,20rem)]">
-                            <PopoverTitle>{eventInfo.label}</PopoverTitle>
-                            <p className="mt-1 text-sm text-muted-foreground">
-                              {eventInfo.description}
-                            </p>
-                            <p className="mt-2 font-mono text-xs text-muted-foreground">
-                              {change.value}
-                            </p>
-                          </PopoverContent>
-                        </Popover>
+                          </DialogTrigger>
+                          <DialogContent>
+                            <DialogHeader>
+                              <DialogTitle>{eventInfo.label}</DialogTitle>
+                              <DialogDescription>{eventInfo.description}</DialogDescription>
+                            </DialogHeader>
+                            <p className="break-all font-mono text-sm">{change.value}</p>
+                          </DialogContent>
+                        </Dialog>
                       </span>
                     </div>
                   ) : toolInfo ? (
@@ -220,27 +205,20 @@ export function ChangeGroup({
                         </Tooltip>
                       </div>
                       <div className="sm:hidden">
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="h-7 text-xs"
-                            >
+                        <Dialog>
+                          <DialogTrigger asChild>
+                            <Button type="button" size="sm" variant="outline">
                               Tool details
                             </Button>
-                          </PopoverTrigger>
-                          <PopoverContent align="start" className="max-w-[min(90vw,20rem)]">
-                            <PopoverTitle>{toolInfo.label}</PopoverTitle>
-                            <p className="mt-1 text-sm text-muted-foreground">
-                              {toolInfo.description}
-                            </p>
-                            <p className="mt-2 break-all font-mono text-xs text-muted-foreground">
-                              {change.value}
-                            </p>
-                          </PopoverContent>
-                        </Popover>
+                          </DialogTrigger>
+                          <DialogContent>
+                            <DialogHeader>
+                              <DialogTitle>{toolInfo.label}</DialogTitle>
+                              <DialogDescription>{toolInfo.description}</DialogDescription>
+                            </DialogHeader>
+                            <p className="break-all font-mono text-sm">{change.value}</p>
+                          </DialogContent>
+                        </Dialog>
                       </div>
                     </>
                   ) : (
@@ -357,29 +335,30 @@ function EvidenceColumn({
             ))}
           </div>
           <div className="sm:hidden">
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button type="button" size="sm" variant="outline" className="h-7 text-xs">
+            <Dialog>
+              <DialogTrigger asChild>
+                <Button type="button" size="sm" variant="outline">
                   {observedTools.length} {observedTools.length === 1 ? 'tool' : 'tools'} observed
                 </Button>
-              </PopoverTrigger>
-              <PopoverContent align="start" className="max-w-[min(90vw,20rem)]">
-                <PopoverTitle>Observed tools</PopoverTitle>
-                <div className="mt-2 space-y-3">
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Observed tools</DialogTitle>
+                  <DialogDescription>Tools recorded in this execution.</DialogDescription>
+                </DialogHeader>
+                <div className="space-y-3">
                   {observedTools.map((tool) => (
-                    <div key={tool} className="min-w-0">
+                    <div key={tool} className="min-w-0 space-y-1">
                       <p className="text-sm font-medium">{formatToolName(tool)}</p>
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-sm text-muted-foreground">
                         {TOOL_PRESENTATION[tool as keyof typeof TOOL_PRESENTATION].description}
                       </p>
-                      <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
-                        {tool}
-                      </p>
+                      <p className="break-all font-mono text-sm text-muted-foreground">{tool}</p>
                     </div>
                   ))}
                 </div>
-              </PopoverContent>
-            </Popover>
+              </DialogContent>
+            </Dialog>
           </div>
         </>
       ) : (

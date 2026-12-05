@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { ShieldCheck } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import type { ExecutionViewModel } from '@/runtime/contracts';
@@ -76,6 +77,10 @@ export function EvaluationWorkbench() {
   const passCount = results.filter((result) => result.passed).length;
 
   useEffect(() => {
+    if (persistenceError) toast.error(persistenceError);
+  }, [persistenceError]);
+
+  useEffect(() => {
     const handleCreate = (event: Event): void => {
       const action = (event as CustomEvent<string>).detail;
 
@@ -144,6 +149,9 @@ export function EvaluationWorkbench() {
     setDraftName('');
     setDraftAssertions([]);
     setActiveResultId(undefined);
+    toast.success(
+      creatingVersion ? 'Evaluation suite version created.' : 'Evaluation suite created.',
+    );
   }
 
   async function runEvaluation(): Promise<void> {
@@ -187,6 +195,7 @@ export function EvaluationWorkbench() {
     }
 
     setActiveResultId(result.id);
+    toast.success('Evaluation completed and saved.');
   }
 
   const inspectResult = useCallback((result: EvaluationResult): void => {
@@ -200,11 +209,6 @@ export function EvaluationWorkbench() {
 
   return (
     <div className="mx-auto w-full min-w-0 max-w-screen-2xl space-y-6 p-4 sm:p-6 lg:p-8">
-      {persistenceError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {persistenceError}
-        </p>
-      ) : null}
       <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs text-muted-foreground">QUALITY / EVALUATION</p>

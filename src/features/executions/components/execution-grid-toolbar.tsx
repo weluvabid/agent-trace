@@ -1,6 +1,7 @@
 'use client';
 
 import { Search, X } from 'lucide-react';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   Combobox,
   ComboboxChip,
@@ -38,9 +39,9 @@ export function ExecutionGridToolbar({
   const statusComboboxAnchor = useComboboxAnchor();
 
   return (
-    <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-      <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-start">
-        <div className="relative w-full min-w-0 max-w-md">
+    <div className="flex min-w-0 flex-wrap items-start gap-3">
+      <div className="flex min-w-0 flex-1 flex-wrap items-start gap-2">
+        <div className="relative min-w-0 w-full sm:flex-1 sm:basis-72">
           <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
           <Input
             className="pl-9"
@@ -62,7 +63,7 @@ export function ExecutionGridToolbar({
             </Button>
           ) : null}
         </div>
-        <div className="w-full sm:max-w-sm">
+        <div className="min-w-0 w-full sm:flex-1 sm:basis-64">
           <Combobox
             multiple
             autoHighlight
@@ -78,14 +79,26 @@ export function ExecutionGridToolbar({
               <ComboboxValue>
                 {(values) => (
                   <>
-                    {values.map((status: string) => (
+                    {values.length > 0 ? (
                       <ComboboxChip
-                        key={status}
-                        aria-label={`Remove ${formatExecutionStatus(status)} filter`}
+                        key={values[0]}
+                        aria-label={`Remove ${formatExecutionStatus(values[0])} filter`}
                       >
-                        {formatExecutionStatus(status)}
+                        {formatExecutionStatus(values[0])}
                       </ComboboxChip>
-                    ))}
+                    ) : null}
+                    {values.length > 1 ? (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className="shrink-0 rounded-md px-1.5 py-1 text-xs text-muted-foreground">
+                            +{values.length - 1}
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          {values.map((value: string) => formatExecutionStatus(value)).join(', ')}
+                        </TooltipContent>
+                      </Tooltip>
+                    ) : null}
                     <ComboboxChipsInput
                       placeholder={values.length === 0 ? 'Filter by status…' : 'Add status…'}
                       aria-label="Add status filter"
@@ -118,7 +131,7 @@ export function ExecutionGridToolbar({
           ) : null}
         </div>
       </div>
-      <div className="flex items-center justify-between gap-3 xl:justify-end">
+      <div className="flex w-full flex-wrap items-center justify-between gap-3 sm:ml-auto sm:w-auto sm:justify-end">
         <p className="text-xs text-muted-foreground">
           {matchingCount.toLocaleString()} matching executions
         </p>

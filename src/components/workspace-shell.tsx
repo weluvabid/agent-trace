@@ -13,9 +13,18 @@ import {
   Plus,
   Settings,
   ShieldCheck,
+  CircleHelp,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -82,7 +91,11 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
 
   return (
     <SidebarProvider>
-      <Sidebar collapsible="icon" variant="sidebar">
+      <Sidebar
+        collapsible="icon"
+        variant="sidebar"
+        className="w-(--sidebar-width) shrink-0 bg-black"
+      >
         <SidebarHeader>
           <div className="flex h-10 items-center gap-3 px-2">
             <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
@@ -100,7 +113,7 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
           </div>
         </SidebarHeader>
         <SidebarSeparator />
-        <SidebarContent>
+        <SidebarContent className="min-w-0">
           <SidebarGroup>
             <SidebarGroupLabel>Workspace</SidebarGroupLabel>
             <SidebarMenu>
@@ -120,17 +133,6 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
               ))}
             </SidebarMenu>
           </SidebarGroup>
-          <SidebarSeparator />
-          <SidebarGroup>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton tooltip="Execution runtime" disabled>
-                  <Bot />
-                  <span>Execution runtime</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroup>
         </SidebarContent>
         <SidebarFooter>
           <div className="rounded-lg border bg-background p-3 group-data-[collapsible=icon]:hidden">
@@ -144,7 +146,7 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
           </p>
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset className="min-w-0">
+      <SidebarInset className="min-w-0 flex w-auto min-h-svh flex-1 flex-col">
         <header className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur sm:px-6">
           <SidebarTrigger />
           <span className="text-sm text-muted-foreground">Workspace</span>
@@ -185,13 +187,61 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
                 </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>
+            <Dialog>
+              <DialogTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="How to read an execution"
+                >
+                  <CircleHelp className="size-4" />
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="max-w-2xl">
+                <DialogHeader>
+                  <DialogTitle>How to read an execution</DialogTitle>
+                  <DialogDescription>
+                    Understand the lifecycle and evidence recorded for each agent attempt.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="grid gap-4 text-sm sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <h3 className="font-medium">Status</h3>
+                    <p className="text-muted-foreground">
+                      Where the run is in its lifecycle: queued, running, waiting for approval,
+                      completed, cancelled or failed.
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="font-medium">Duration</h3>
+                    <p className="text-muted-foreground">
+                      Elapsed time for a finished run. Active runs show their current state.
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="font-medium">Tools and events</h3>
+                    <p className="text-muted-foreground">
+                      Tool calls are requested actions. Trace events record inputs, decisions,
+                      approvals and results.
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="font-medium">Outcome</h3>
+                    <p className="text-muted-foreground">
+                      The final output explains how the run ended or what it is waiting for.
+                    </p>
+                  </div>
+                </div>
+              </DialogContent>
+            </Dialog>
             <div className="hidden items-center gap-2 sm:flex">
               <Badge variant="outline">Browser runtime</Badge>
               <Badge variant="secondary">IndexedDB</Badge>
             </div>
           </div>
         </header>
-        {children}
+        <div className="min-w-0 flex-1">{children}</div>
       </SidebarInset>
     </SidebarProvider>
   );

@@ -7,7 +7,8 @@ import {
   type PaginationState,
   type SortingState,
 } from '@tanstack/react-table';
-import { Search } from 'lucide-react';
+import { Search, ExternalLink } from 'lucide-react';
+import Link from 'next/link';
 import type { EvaluationResult } from '@/domain/model';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -158,7 +159,16 @@ export function EvaluationHistory({ results, onInspect }: EvaluationHistoryProps
       {
         accessorKey: 'executionId',
         header: ({ column }) => <DataGridColumnHeader title="Execution" column={column} />,
-        cell: ({ row }) => <span className="font-mono text-xs">{row.original.executionId}</span>,
+        cell: ({ row }) => (
+          <Link
+            href={`/executions/${encodeURIComponent(row.original.executionId)}`}
+            className="inline-flex max-w-full items-center gap-2 font-mono text-xs hover:underline"
+            aria-label={`Open execution ${row.original.executionId}`}
+          >
+            <span className="truncate">{row.original.executionId}</span>
+            <ExternalLink className="size-3 shrink-0" />
+          </Link>
+        ),
         size: 220,
       },
       {
@@ -259,9 +269,9 @@ export function EvaluationHistory({ results, onInspect }: EvaluationHistoryProps
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="flex flex-col gap-2">
-          <div className="flex min-w-0 flex-col gap-2 xl:flex-row xl:items-center">
-            <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center">
-              <div className="relative w-full min-w-0 sm:max-w-md">
+          <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
+            <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+              <div className="relative w-full min-w-0 sm:flex-1 sm:basis-64">
                 <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
                 <Input
                   className="pl-9"
@@ -274,7 +284,7 @@ export function EvaluationHistory({ results, onInspect }: EvaluationHistoryProps
                   aria-label="Search evaluations"
                 />
               </div>
-              <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                 <Select
                   value={historyStatuses[0] ?? 'all'}
                   onValueChange={(value) => {
@@ -309,7 +319,7 @@ export function EvaluationHistory({ results, onInspect }: EvaluationHistoryProps
                 >
                   <ComboboxChips
                     ref={historySuiteAnchor}
-                    className="min-h-9 w-full flex-nowrap overflow-hidden sm:w-[min(22rem,40vw)]"
+                    className="min-h-9 w-full flex-nowrap sm:min-w-64 sm:flex-1"
                     aria-label="Filter evaluations by suite"
                   >
                     <ComboboxValue>

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { WorkspaceShell } from '@/components/workspace-shell';
+import { Toaster } from 'sonner';
 
 export const metadata: Metadata = {
   title: 'AgentTrace — Agent Observability',
@@ -16,6 +17,7 @@ export default function RootLayout({
     <html lang="en" className="dark">
       <body className="min-h-screen antialiased">
         <WorkspaceShell>{children}</WorkspaceShell>
+        <Toaster theme="dark" position="bottom-right" richColors closeButton />
       </body>
     </html>
   );

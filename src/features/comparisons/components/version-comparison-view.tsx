@@ -32,6 +32,9 @@ import {
   RunCard,
 } from '@/features/comparisons/components/comparison-details';
 import { useVersionComparison } from '@/features/comparisons/hooks/use-version-comparison';
+import { useEffect } from 'react';
+import { toast } from 'sonner';
+import { Skeleton } from '@/components/ui/skeleton';
 
 export function VersionComparisonView() {
   const {
@@ -50,24 +53,28 @@ export function VersionComparisonView() {
     loadError,
   } = useVersionComparison();
 
+  useEffect(() => {
+    if (loadError) toast.error(loadError);
+  }, [loadError]);
+
   if (!comparison || !suite || !baselineRecord || !candidateRecord) {
     return (
-      <div className="min-h-screen bg-background p-6">
+      <div className="mx-auto w-full max-w-screen-2xl space-y-4 p-4 sm:p-6 lg:p-8">
+        <h1 className="text-2xl font-semibold">Version comparison</h1>
         {loadError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {loadError}
-          </p>
-        ) : null}
-        <div className="mx-auto max-w-3xl rounded-lg border p-6">
-          <h1 className="text-xl font-semibold">Version comparison</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Generate at least two completed, failed or cancelled executions before comparing traces
-            and evaluation outcomes.
-          </p>
-          <Button asChild className="mt-4">
-            <Link href="/">Open execution explorer</Link>
-          </Button>
-        </div>
+          <p className="text-sm text-muted-foreground">Comparison data could not be loaded.</p>
+        ) : (
+          <div className="space-y-4" aria-label="Loading comparison">
+            <Skeleton className="h-24 w-full" />
+            <div className="grid gap-4 md:grid-cols-2">
+              <Skeleton className="h-64 w-full" />
+              <Skeleton className="h-64 w-full" />
+            </div>
+          </div>
+        )}
+        <Button asChild variant="outline">
+          <Link href="/">Open execution explorer</Link>
+        </Button>
       </div>
     );
   }
@@ -87,7 +94,7 @@ export function VersionComparisonView() {
 
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="min-h-screen min-w-0 bg-background">
+      <div className="min-w-0 bg-background">
         <div className="mx-auto min-w-0 max-w-screen-2xl space-y-6 p-4 sm:p-6 lg:p-8">
           <section>
             <p className="text-xs text-muted-foreground">QUALITY / REGRESSION ANALYSIS</p>

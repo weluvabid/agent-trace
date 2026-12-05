@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import type { ExecutionProvider } from '@/domain/model';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ExecutionGrid } from '@/components/execution-grid';
 import { ExecutionStatistics } from '@/features/executions/components/execution-statistics';
 import { SimulationSettingsDialog } from '@/features/executions/components/simulation-settings-dialog';
@@ -39,6 +39,14 @@ export function ExecutionExplorer() {
     [statistics.completed, statistics.sampleSize],
   );
 
+  useEffect(() => {
+    if (runtimeError) toast.error(runtimeError);
+  }, [runtimeError]);
+
+  useEffect(() => {
+    if (workspaceError) toast.error(workspaceError);
+  }, [workspaceError]);
+
   const runSimulation = (): void => {
     applySettings();
     startSimulation(provider === 'groq' ? 1 : draft.executionCount, {
@@ -49,6 +57,7 @@ export function ExecutionExplorer() {
       approvalProbability: draft.approvalProbability,
       maxRetries: draft.maxRetries,
     });
+    toast.success(provider === 'groq' ? 'Groq execution submitted.' : 'Local execution submitted.');
   };
 
   const openNewTask = (nextProvider: ExecutionProvider): void => {
@@ -77,18 +86,9 @@ export function ExecutionExplorer() {
   });
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="min-w-0">
-        <div className="mx-auto max-w-screen-2xl space-y-6 p-4 sm:p-6">
-          {runtimeError || workspaceError ? (
-            <p
-              role="alert"
-              className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-            >
-              {runtimeError ?? workspaceError}
-            </p>
-          ) : null}
-
+    <div className="flex min-h-full flex-col bg-background">
+      <div className="min-w-0 flex-1">
+        <div className="mx-auto w-full max-w-screen-2xl space-y-6 p-4 sm:p-6 lg:p-8">
           <section className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="text-xs uppercase tracking-widest text-muted-foreground">
@@ -133,38 +133,8 @@ export function ExecutionExplorer() {
               </p>
             </div>
             <ExecutionGrid records={records} />
-            <Collapsible className="rounded-lg border bg-card/40 px-4 py-3 text-xs">
-              <CollapsibleTrigger className="font-medium text-foreground">
-                How to read an execution
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <div className="mt-3 grid gap-3 text-muted-foreground sm:grid-cols-2 lg:grid-cols-4">
-                  <p>
-                    <span className="font-medium text-foreground">Status</span>
-                    <br />
-                    Where the run is in its lifecycle: running, waiting for approval, completed or
-                    failed.
-                  </p>
-                  <p>
-                    <span className="font-medium text-foreground">Duration</span>
-                    <br />
-                    Elapsed time for finished runs; active runs show their current state instead.
-                  </p>
-                  <p>
-                    <span className="font-medium text-foreground">Tools and events</span>
-                    <br />
-                    Tools are actions requested from tools. Events are all recorded steps, including
-                    inputs, planning and results.
-                  </p>
-                  <p>
-                    <span className="font-medium text-foreground">Outcome</span>
-                    <br />A short explanation of how the run ended or what it is waiting for.
-                  </p>
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
           </section>
-          <section className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-xs text-muted-foreground">
+          <section className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-xs text-muted-foreground">
             <span>
               {provider === 'groq'
                 ? 'Groq inference · Local fixture-backed tools · One execution per request'

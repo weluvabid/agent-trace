@@ -3,7 +3,9 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useTable, type PaginationState, type SortingState } from '@tanstack/react-table';
-import { Bot, Search } from 'lucide-react';
+import { Bot, Cpu, Search } from 'lucide-react';
+import { toast } from 'sonner';
+import { Skeleton } from '@/components/ui/skeleton';
 import type { AgentVersion, EvaluationResult, ExecutionStatus } from '@/domain/model';
 import type { SimulationRecord } from '@/runtime/contracts';
 import { listSimulationRecords } from '@/persistence/database';
@@ -193,6 +195,10 @@ export default function AgentsPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (error) toast.error(error);
+  }, [error]);
+
+  useEffect(() => {
     let active = true;
 
     Promise.all([
@@ -310,12 +316,6 @@ export default function AgentsPage() {
         </p>
       </header>
 
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      ) : null}
-
       <section className="space-y-5">
         <div className="max-w-xl space-y-2">
           <label htmlFor="agent-selector" className="text-sm font-medium">
@@ -333,7 +333,11 @@ export default function AgentsPage() {
               {agents.map((agent) => (
                 <SelectItem key={agent.id} value={agent.id}>
                   <span className="flex items-center gap-2">
-                    <Bot className="size-4" />
+                    {agent.id === 'agent_groq' ? (
+                      <Bot className="size-4" />
+                    ) : (
+                      <Cpu className="size-4" />
+                    )}
                     {agent.name}
                   </span>
                 </SelectItem>
@@ -342,13 +346,22 @@ export default function AgentsPage() {
           </Select>
         </div>
 
-        {selectedAgent ? (
+        {loading ? (
+          <div className="space-y-4" aria-label="Loading agent registry">
+            <Skeleton className="h-48 w-full" />
+            <Skeleton className="h-72 w-full" />
+          </div>
+        ) : selectedAgent ? (
           <>
             <Card>
               <CardHeader className="gap-2 sm:flex-row sm:items-start sm:justify-between">
                 <div className="space-y-1">
                   <CardTitle className="flex items-center gap-2">
-                    <Bot className="size-5" />
+                    {selectedAgent.id === 'agent_groq' ? (
+                      <Bot className="size-5" />
+                    ) : (
+                      <Cpu className="size-5" />
+                    )}
                     {selectedAgent.name}
                   </CardTitle>
                   <CardDescription>{selectedAgent.description}</CardDescription>

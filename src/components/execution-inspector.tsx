@@ -1,6 +1,8 @@
 'use client';
 
 import type { ExecutionViewModel } from '@/runtime/contracts';
+import { useEffect } from 'react';
+import { toast } from 'sonner';
 import type { ReconstructedTrace } from '@/domain/model';
 import { ExecutionOverview } from '@/features/executions/components/execution-overview';
 import { ExecutionTracePanel } from '@/features/executions/components/execution-trace-panel';
@@ -18,6 +20,10 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
     events: trace.events,
   });
 
+  useEffect(() => {
+    if (inspector.actionError) toast.error(inspector.actionError);
+  }, [inspector.actionError]);
+
   return (
     <main className="mx-auto max-w-screen-2xl space-y-5 p-4 sm:p-6 lg:p-8">
       <ExecutionOverview
@@ -29,7 +35,6 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
         canResolveApproval={inspector.canResolveApproval}
         canResume={inspector.canResume}
         pendingAction={inspector.pendingAction}
-        actionError={inspector.actionError}
         onResolveApproval={inspector.handleApproval}
         onResume={inspector.handleResume}
       />

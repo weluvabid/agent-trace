@@ -13,7 +13,6 @@ interface ExecutionOverviewProps {
   readonly canResolveApproval: boolean;
   readonly canResume: boolean;
   readonly pendingAction: boolean;
-  readonly actionError: string | null;
   readonly onResolveApproval: (approved: boolean) => void;
   readonly onResume: () => void;
 }
@@ -27,7 +26,6 @@ export function ExecutionOverview({
   canResolveApproval,
   canResume,
   pendingAction,
-  actionError,
   onResolveApproval,
   onResume,
 }: ExecutionOverviewProps) {
@@ -102,11 +100,6 @@ export function ExecutionOverview({
                     : execution.provider === 'groq' && execution.status === 'running'
                       ? 'Approval recorded. The agent is continuing execution.'
                       : 'No approval action is currently available.'}
-              </p>
-            ) : null}
-            {actionError ? (
-              <p role="alert" className="w-full text-xs text-destructive">
-                {actionError}
               </p>
             ) : null}
           </CardContent>

@@ -1,9 +1,18 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { WORKSPACE_CHANNEL } from '@/config/channels';
 import { Database, RotateCcw, ShieldAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useExecutionStore } from '@/application/executions/execution-store';
 import { deleteWorkspaceDatabase } from '@/persistence/database-config';
@@ -35,6 +44,8 @@ export default function SettingsPage() {
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [stopConfirmOpen, setStopConfirmOpen] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const resetStore = useExecutionStore((state) => state.reset);
 
   useEffect(() => {
@@ -76,13 +87,16 @@ export default function SettingsPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (error) toast.error(error);
+  }, [error]);
+
+  useEffect(() => {
+    if (notice) toast.message(notice);
+  }, [notice]);
+
   async function handleStopAll() {
-    const confirmed = window.confirm(
-      `Stop all ${counts.activeExecutions} active executions across AgentTrace tabs? Running work will be cancelled.`,
-    );
-
-    if (!confirmed) return;
-
+    setStopConfirmOpen(false);
     setStopping(true);
     setError(null);
     setNotice('Sending cancellation to active execution workers…');
@@ -122,12 +136,7 @@ export default function SettingsPage() {
   }
 
   async function handleReset() {
-    const confirmed = window.confirm(
-      'Delete the entire local AgentTrace workspace? This removes all agents, versions, executions, traces, configurations, evaluation suites, results, checkpoints and request history. This cannot be undone.',
-    );
-
-    if (!confirmed) return;
-
+    setResetConfirmOpen(false);
     setResetting(true);
     setError(null);
     setNotice(null);
@@ -166,7 +175,7 @@ export default function SettingsPage() {
           <CardDescription>IndexedDB · Browser storage · Database version 3</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {Object.entries(counts).map(([label, value]) => (
               <div key={label} className="rounded-md border p-3">
                 <p className="text-xs capitalize text-muted-foreground">{label}</p>
@@ -188,7 +197,7 @@ export default function SettingsPage() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={handleStopAll}
+                onClick={() => setStopConfirmOpen(true)}
                 disabled={loading || stopping || resetting}
               >
                 {stopping ? 'Stopping executions…' : 'Stop all active executions'}
@@ -210,23 +219,52 @@ export default function SettingsPage() {
             <Button
               className="mt-4"
               variant="destructive"
-              onClick={handleReset}
+              onClick={() => setResetConfirmOpen(true)}
               disabled={loading || resetting || stopping || counts.activeExecutions > 0}
             >
               <RotateCcw className="size-4" />
               {resetting ? 'Resetting workspace…' : 'Reset local workspace'}
             </Button>
           </div>
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          ) : null}
-          {notice ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              {notice}
-            </p>
-          ) : null}
+          <Dialog open={stopConfirmOpen} onOpenChange={setStopConfirmOpen}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Stop active executions?</DialogTitle>
+                <DialogDescription>
+                  Stop all {counts.activeExecutions} active executions across AgentTrace tabs?
+                  Running work will be cancelled.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setStopConfirmOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="button" onClick={handleStopAll}>
+                  Stop executions
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+          <Dialog open={resetConfirmOpen} onOpenChange={setResetConfirmOpen}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Reset local workspace?</DialogTitle>
+                <DialogDescription>
+                  This permanently deletes all locally stored agents, versions, executions, traces,
+                  configurations, evaluation suites, results, checkpoints and request history. This
+                  cannot be undone. API credentials and application files are not affected.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setResetConfirmOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="button" variant="destructive" onClick={handleReset}>
+                  Reset workspace
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </CardContent>
       </Card>
     </main>

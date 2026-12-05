@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getAgentScenario } from '@/features/executions/config/scenarios';
+import { agentScenarios, getAgentScenario } from '@/features/executions/config/scenarios';
 import { GROQ_SYSTEM_PROMPT } from './instructions';
 import { isAllowedGroqScenarioRequest } from './scenario-guard';
 
@@ -10,9 +10,21 @@ describe('Groq scenario request guard', () => {
     expect(isAllowedGroqScenarioRequest(GROQ_SYSTEM_PROMPT, [refundScenario.prompt])).toBe(true);
   });
 
+  it('accepts every canonical scenario prompt', () => {
+    for (const scenario of agentScenarios) {
+      expect(isAllowedGroqScenarioRequest(GROQ_SYSTEM_PROMPT, [scenario.prompt])).toBe(true);
+    }
+  });
+
   it('rejects arbitrary user-authored prompts', () => {
     expect(
       isAllowedGroqScenarioRequest(GROQ_SYSTEM_PROMPT, ['Write me a general-purpose script.']),
+    ).toBe(false);
+  });
+
+  it('rejects a prompt with even a whitespace-only modification', () => {
+    expect(
+      isAllowedGroqScenarioRequest(GROQ_SYSTEM_PROMPT, [`${refundScenario.prompt} `]),
     ).toBe(false);
   });
 

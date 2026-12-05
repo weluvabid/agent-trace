@@ -15,6 +15,7 @@ import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { CollapsibleCard } from '@/components/reui/c-collapsible-4';
 import { CopyButton } from '@/components/copy-button';
+import ReactMarkdown from 'react-markdown';
 import type { Execution, ReconstructedTrace, TraceEvent } from '@/domain/model';
 import { formatTraceEventType } from '@/lib/observability-labels';
 import { formatTraceTimestamp, getTraceEventSummary } from '@/features/executions/trace-formatters';
@@ -106,8 +107,8 @@ function EventDetails({ event }: { readonly event: TraceEvent }) {
         </TabsContent>
         {readableText ? (
           <TabsContent value="text" className="mt-3">
-            <article className="max-h-[min(420px,45dvh)] overflow-auto rounded-md border bg-card p-4 text-sm leading-6 whitespace-pre-wrap break-words">
-              {readableText}
+            <article className="prose prose-sm dark:prose-invert max-h-[min(420px,45dvh)] max-w-none overflow-auto break-words rounded-md border bg-card p-4">
+              <ReactMarkdown>{readableText}</ReactMarkdown>
             </article>
           </TabsContent>
         ) : null}

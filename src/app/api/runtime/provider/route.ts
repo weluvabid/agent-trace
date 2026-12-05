@@ -1,9 +1,108 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 
-const requestSchema = z.object({
-  prompt: z.string().min(1).max(12_000),
-  model: z.string().min(1).max(128).optional(),
+const toolCallSchema = z
+  .object({
+    id: z.string().min(1).max(256),
+    type: z.literal('function'),
+    function: z
+      .object({
+        name: z.string().min(1).max(128),
+        arguments: z.string().max(8_000),
+      })
+      .strict(),
+  })
+  .strict();
+
+const messageSchemas = [
+  z.object({ role: z.literal('system'), content: z.string().min(1).max(20_000) }).strict(),
+  z.object({ role: z.literal('user'), content: z.string().min(1).max(20_000) }).strict(),
+  z
+    .object({
+      role: z.literal('assistant'),
+      content: z.string().max(20_000).nullable(),
+      tool_calls: z.array(toolCallSchema).max(3).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      role: z.literal('tool'),
+      tool_call_id: z.string().min(1).max(256),
+      content: z.string().max(20_000),
+    })
+    .strict(),
+] as const;
+
+const requestSchema = z
+  .object({
+    messages: z.array(z.discriminatedUnion('role', messageSchemas)).min(1).max(64),
+  })
+  .strict();
+
+const groqTools = [
+  {
+    type: 'function',
+    function: {
+      name: 'search_knowledge_base',
+      description: 'Search the local knowledge-base fixture for relevant policy documents.',
+      parameters: {
+        type: 'object',
+        properties: { query: { type: 'string', minLength: 1, maxLength: 500 } },
+        required: ['query'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'fetch_document',
+      description: 'Fetch a policy document from the local document fixture.',
+      parameters: {
+        type: 'object',
+        properties: { documentId: { type: 'string', minLength: 1, maxLength: 128 } },
+        required: ['documentId'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'calculate_metric',
+      description: 'Calculate a metric using the local sample-data fixture.',
+      parameters: {
+        type: 'object',
+        properties: {
+          metric: { type: 'string', enum: ['conversion_rate', 'account_eligibility'] },
+        },
+        required: ['metric'],
+        additionalProperties: false,
+      },
+    },
+  },
+] as const;
+
+const completionSchema = z.object({
+  model: z.string(),
+  choices: z
+    .array(
+      z.object({
+        message: z.object({
+          content: z.string().nullable().optional(),
+          tool_calls: z.array(toolCallSchema).nullable().optional(),
+        }),
+        finish_reason: z.string().nullable().optional(),
+      }),
+    )
+    .min(1),
+  usage: z
+    .object({
+      prompt_tokens: z.number().int().nonnegative().optional(),
+      completion_tokens: z.number().int().nonnegative().optional(),
+      total_tokens: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
 });
 
 export const runtime = 'nodejs';
@@ -12,32 +111,92 @@ export async function POST(request: Request) {
   const parsed = requestSchema.safeParse(await request.json().catch(() => null));
 
   if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid provider fixture request.' }, { status: 400 });
+    return NextResponse.json({ error: 'Invalid Groq completion request.' }, { status: 400 });
   }
 
-  // Provider boundary reserved for the future Groq adapter. No outbound inference occurs yet.
-  const configured = Boolean(process.env.GROQ_API_KEY);
+  const apiKey = process.env.GROQ_API_KEY?.trim();
+  const model = process.env.GROQ_MODEL?.trim();
 
-  return NextResponse.json({
-    provider: 'groq-fixture',
-    mode: 'fixture',
-    configured,
-    model: parsed.data.model ?? 'provider-not-connected',
-    decision: {
-      type: 'tool_calls',
-      calls: [
-        { tool: 'search_knowledge_base', arguments: { query: parsed.data.prompt.slice(0, 500) } },
-      ],
-    },
-    notice: 'Fixture response only. No Groq request was made.',
-  });
+  if (!apiKey || !model) {
+    return NextResponse.json(
+      { error: 'Configure GROQ_API_KEY and GROQ_MODEL in .env.local before using Groq.' },
+      { status: 503 },
+    );
+  }
+
+  try {
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        messages: parsed.data.messages,
+        tools: groqTools,
+        tool_choice: 'auto',
+        parallel_tool_calls: false,
+        temperature: 0.2,
+        max_completion_tokens: 1_000,
+      }),
+      cache: 'no-store',
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
+    });
+
+    const body: unknown = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      const upstreamMessage =
+        typeof body === 'object' && body !== null && 'error' in body ? body.error : undefined;
+      const message =
+        typeof upstreamMessage === 'object' &&
+        upstreamMessage !== null &&
+        'message' in upstreamMessage &&
+        typeof upstreamMessage.message === 'string'
+          ? upstreamMessage.message.slice(0, 500)
+          : `Groq returned HTTP ${response.status}.`;
+
+      return NextResponse.json({ error: message }, { status: 502 });
+    }
+
+    const completion = completionSchema.safeParse(body);
+
+    if (!completion.success) {
+      return NextResponse.json(
+        { error: 'Groq returned a response with an unsupported format.' },
+        { status: 502 },
+      );
+    }
+
+    const choice = completion.data.choices[0];
+
+    return NextResponse.json({
+      model: completion.data.model,
+      message: choice.message,
+      finishReason: choice.finish_reason ?? null,
+      usage: {
+        promptTokens: completion.data.usage?.prompt_tokens ?? 0,
+        completionTokens: completion.data.usage?.completion_tokens ?? 0,
+        totalTokens: completion.data.usage?.total_tokens ?? 0,
+      },
+    });
+  } catch (error) {
+    const message =
+      error instanceof DOMException && error.name === 'TimeoutError'
+        ? 'Groq request timed out after 30 seconds.'
+        : 'Unable to reach Groq. Check the connection and try again.';
+
+    return NextResponse.json({ error: message }, { status: 502 });
+  }
 }
 
 export async function GET() {
+  const configured = Boolean(process.env.GROQ_API_KEY?.trim() && process.env.GROQ_MODEL?.trim());
+
   return NextResponse.json({
-    provider: 'groq-fixture',
-    mode: 'fixture',
-    configured: Boolean(process.env.GROQ_API_KEY),
-    connected: false,
+    provider: 'groq',
+    configured,
+    model: process.env.GROQ_MODEL?.trim() || null,
   });
 }

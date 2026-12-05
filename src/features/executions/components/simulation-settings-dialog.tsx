@@ -20,10 +20,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import type { ExecutionProvider } from '@/domain/model';
 import type { SimulationDraft } from '@/features/executions/config/simulation-presets';
 
 interface SimulationSettingsDialogProps {
   readonly open: boolean;
+  readonly provider: ExecutionProvider;
   readonly draft: SimulationDraft;
   readonly onOpenChange: (open: boolean) => void;
   readonly onDraftChange: Dispatch<SetStateAction<SimulationDraft>>;
@@ -32,20 +34,24 @@ interface SimulationSettingsDialogProps {
 
 export function SimulationSettingsDialog({
   open,
+  provider,
   draft,
   onOpenChange,
   onDraftChange,
   onApply,
 }: SimulationSettingsDialogProps) {
   const setDraft = onDraftChange;
+  const isLocalSimulation = provider === 'local_simulation';
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[92dvh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
         <DialogHeader className="shrink-0 border-b px-6 py-5 sm:px-7">
-          <DialogTitle>Simulation settings</DialogTitle>
+          <DialogTitle>{isLocalSimulation ? 'Simulation settings' : 'Groq task'}</DialogTitle>
           <DialogDescription>
-            Customise the selected behaviour profile before generating executions.
+            {isLocalSimulation
+              ? 'Customise the selected behaviour profile before generating executions.'
+              : 'Edit the task sent to Groq. The model selects tools and the runtime executes local fixtures.'}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -66,134 +72,144 @@ export function SimulationSettingsDialog({
                     setDraft((current) => ({ ...current, inputText: event.target.value }))
                   }
                   maxLength={12000}
-                  placeholder="Describe the task for the simulated agent"
+                  placeholder="Describe the task for the agent"
                 />
                 <FieldDescription>
-                  Describe the objective the simulated agent should complete.
+                  Describe the objective the agent should complete.
                 </FieldDescription>
               </Field>
-              <FieldSet>
-                <FieldLegend>Execution parameters</FieldLegend>
-                <FieldGroup className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
-                  <Field>
-                    <div className="flex justify-between gap-3">
-                      <FieldLabel htmlFor="execution-count">Executions</FieldLabel>
-                      <output className="font-mono text-xs tabular-nums">
-                        {draft.executionCount}
-                      </output>
-                    </div>
-                    <Slider
-                      id="execution-count"
-                      aria-label="Executions"
-                      min={1}
-                      max={100}
-                      step={1}
-                      value={[draft.executionCount]}
-                      onValueChange={([value]) =>
+              {isLocalSimulation ? (
+                <>
+                  <FieldSet>
+                    <FieldLegend>Execution parameters</FieldLegend>
+                    <FieldGroup className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
+                      <Field>
+                        <div className="flex justify-between gap-3">
+                          <FieldLabel htmlFor="execution-count">Executions</FieldLabel>
+                          <output className="font-mono text-xs tabular-nums">
+                            {draft.executionCount}
+                          </output>
+                        </div>
+                        <Slider
+                          id="execution-count"
+                          aria-label="Executions"
+                          min={1}
+                          max={100}
+                          step={1}
+                          value={[draft.executionCount]}
+                          onValueChange={([value]) =>
+                            setDraft((current) => ({
+                              ...current,
+                              executionCount: value ?? current.executionCount,
+                            }))
+                          }
+                        />
+                      </Field>
+                      <Field>
+                        <div className="flex justify-between gap-3">
+                          <FieldLabel htmlFor="tool-failure-probability">
+                            Tool failure probability
+                          </FieldLabel>
+                          <output className="font-mono text-xs tabular-nums">
+                            {draft.failureProbability}%
+                          </output>
+                        </div>
+                        <Slider
+                          id="tool-failure-probability"
+                          aria-label="Tool failure probability"
+                          min={0}
+                          max={50}
+                          step={1}
+                          value={[draft.failureProbability]}
+                          onValueChange={([value]) =>
+                            setDraft((current) => ({
+                              ...current,
+                              failureProbability: value ?? current.failureProbability,
+                            }))
+                          }
+                        />
+                      </Field>
+                      <Field>
+                        <div className="flex justify-between gap-3">
+                          <FieldLabel htmlFor="approval-probability">
+                            Approval probability
+                          </FieldLabel>
+                          <output className="font-mono text-xs tabular-nums">
+                            {draft.approvalProbability}%
+                          </output>
+                        </div>
+                        <Slider
+                          id="approval-probability"
+                          aria-label="Approval probability"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={[draft.approvalProbability]}
+                          onValueChange={([value]) =>
+                            setDraft((current) => ({
+                              ...current,
+                              approvalProbability: value ?? current.approvalProbability,
+                            }))
+                          }
+                        />
+                      </Field>
+                      <Field>
+                        <div className="flex justify-between gap-3">
+                          <FieldLabel htmlFor="maximum-retries">Maximum retries</FieldLabel>
+                          <output className="font-mono text-xs tabular-nums">
+                            {draft.maxRetries}
+                          </output>
+                        </div>
+                        <Slider
+                          id="maximum-retries"
+                          aria-label="Maximum retries"
+                          min={0}
+                          max={5}
+                          step={1}
+                          value={[draft.maxRetries]}
+                          onValueChange={([value]) =>
+                            setDraft((current) => ({
+                              ...current,
+                              maxRetries: value ?? current.maxRetries,
+                            }))
+                          }
+                        />
+                      </Field>
+                    </FieldGroup>
+                  </FieldSet>
+                  <Field className="max-w-sm">
+                    <FieldLabel htmlFor="simulation-seed">Reproducibility seed</FieldLabel>
+                    <Input
+                      id="simulation-seed"
+                      className="font-mono"
+                      type="number"
+                      min="0"
+                      max="4294967295"
+                      step="1"
+                      value={draft.seed}
+                      onChange={(event) =>
                         setDraft((current) => ({
                           ...current,
-                          executionCount: value ?? current.executionCount,
+                          seed: Math.min(4294967295, Math.max(0, Number(event.target.value) || 0)),
                         }))
                       }
                     />
+                    <FieldDescription>
+                      Use the same seed and configuration to reproduce the same logical run
+                      sequence.
+                    </FieldDescription>
                   </Field>
-                  <Field>
-                    <div className="flex justify-between gap-3">
-                      <FieldLabel htmlFor="tool-failure-probability">
-                        Tool failure probability
-                      </FieldLabel>
-                      <output className="font-mono text-xs tabular-nums">
-                        {draft.failureProbability}%
-                      </output>
-                    </div>
-                    <Slider
-                      id="tool-failure-probability"
-                      aria-label="Tool failure probability"
-                      min={0}
-                      max={50}
-                      step={1}
-                      value={[draft.failureProbability]}
-                      onValueChange={([value]) =>
-                        setDraft((current) => ({
-                          ...current,
-                          failureProbability: value ?? current.failureProbability,
-                        }))
-                      }
-                    />
-                  </Field>
-                  <Field>
-                    <div className="flex justify-between gap-3">
-                      <FieldLabel htmlFor="approval-probability">Approval probability</FieldLabel>
-                      <output className="font-mono text-xs tabular-nums">
-                        {draft.approvalProbability}%
-                      </output>
-                    </div>
-                    <Slider
-                      id="approval-probability"
-                      aria-label="Approval probability"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={[draft.approvalProbability]}
-                      onValueChange={([value]) =>
-                        setDraft((current) => ({
-                          ...current,
-                          approvalProbability: value ?? current.approvalProbability,
-                        }))
-                      }
-                    />
-                  </Field>
-                  <Field>
-                    <div className="flex justify-between gap-3">
-                      <FieldLabel htmlFor="maximum-retries">Maximum retries</FieldLabel>
-                      <output className="font-mono text-xs tabular-nums">{draft.maxRetries}</output>
-                    </div>
-                    <Slider
-                      id="maximum-retries"
-                      aria-label="Maximum retries"
-                      min={0}
-                      max={5}
-                      step={1}
-                      value={[draft.maxRetries]}
-                      onValueChange={([value]) =>
-                        setDraft((current) => ({
-                          ...current,
-                          maxRetries: value ?? current.maxRetries,
-                        }))
-                      }
-                    />
-                  </Field>
-                </FieldGroup>
-              </FieldSet>
-              <Field className="max-w-sm">
-                <FieldLabel htmlFor="simulation-seed">Reproducibility seed</FieldLabel>
-                <Input
-                  id="simulation-seed"
-                  className="font-mono"
-                  type="number"
-                  min="0"
-                  max="4294967295"
-                  step="1"
-                  value={draft.seed}
-                  onChange={(event) =>
-                    setDraft((current) => ({
-                      ...current,
-                      seed: Math.min(4294967295, Math.max(0, Number(event.target.value) || 0)),
-                    }))
-                  }
-                />
-                <FieldDescription>
-                  Use the same seed and configuration to reproduce the same logical run sequence.
-                </FieldDescription>
-              </Field>
+                  <FieldDescription>
+                    <span className="font-medium text-foreground">How these controls work:</span>{' '}
+                    Tool failure probability is sampled for each tool attempt; approval probability
+                    is sampled once per execution. Small batches will not necessarily match the
+                    exact percentages. Maximum retries counts additional attempts after a failed
+                    tool call. Reusing the same seed and configuration reproduces the same logical
+                    run sequence.
+                  </FieldDescription>
+                </>
+              ) : null}
             </FieldGroup>
-            <FieldDescription>
-              <span className="font-medium text-foreground">How these controls work:</span> Tool
-              failure probability is sampled for each tool attempt; approval probability is sampled
-              once per execution. Small batches will not necessarily match the exact percentages.
-              Maximum retries counts additional attempts after a failed tool call. Reusing the same
-              seed and configuration reproduces the same logical run sequence.
-            </FieldDescription>
           </div>
           <DialogFooter className="shrink-0 border-t px-5 py-4 sm:px-6">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

@@ -52,6 +52,7 @@ export type RuntimeCommand =
       readonly requestId: string;
       readonly config: SimulationConfig;
       readonly input: string;
+      readonly provider?: 'local_simulation' | 'groq';
     }
   | {
       readonly type: typeof RUNTIME_INTENTS.simulationCancel;

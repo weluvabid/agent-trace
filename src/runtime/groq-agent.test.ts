@@ -1,0 +1,136 @@
+import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_SIMULATION_CONFIG } from './contracts';
+import { executeGroqAgent } from './groq-agent';
+
+function completion(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('Groq agent runtime', () => {
+  it('executes model-selected fixture tools and records the final response', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          message: {
+            content: null,
+            tool_calls: [
+              {
+                id: 'call-1',
+                type: 'function',
+                function: {
+                  name: 'fetch_document',
+                  arguments: JSON.stringify({ documentId: 'policy-v3' }),
+                },
+              },
+            ],
+          },
+          usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        completion({
+          model: 'test-model',
+          message: { content: 'Annual plans may qualify for a prorated refund.' },
+          usage: { promptTokens: 130, completionTokens: 18, totalTokens: 148 },
+        }),
+      );
+    const events: unknown[] = [];
+
+    const result = await executeGroqAgent({
+      input: 'Research the refund policy.',
+      config: { ...DEFAULT_SIMULATION_CONFIG, maxSteps: 4 },
+      executionId: 'execution-groq-1',
+      signal: new AbortController().signal,
+      fetcher,
+      now: () => '2026-12-05T00:00:00.000Z',
+      onEvent: async (event) => {
+        events.push(event);
+      },
+    });
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const secondRequest = JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body)) as {
+      messages: { role: string; tool_call_id?: string }[];
+    };
+
+    expect(secondRequest.messages).toEqual(
+      expect.arrayContaining([expect.objectContaining({ role: 'tool', tool_call_id: 'call-1' })]),
+    );
+    expect(result).toEqual({
+      model: 'test-model',
+      usage: { promptTokens: 230, completionTokens: 38, totalTokens: 268 },
+      toolCalls: 1,
+      steps: 2,
+    });
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'tool_call' }),
+        expect.objectContaining({
+          type: 'tool_result',
+          payload: expect.objectContaining({ documentId: 'policy-v3' }),
+        }),
+        expect.objectContaining({
+          type: 'output',
+          payload: expect.objectContaining({
+            text: 'Annual plans may qualify for a prorated refund.',
+          }),
+        }),
+      ]),
+    );
+  });
+
+  it('rejects malformed tool arguments before executing a local tool', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      completion({
+        model: 'test-model',
+        message: {
+          content: null,
+          tool_calls: [
+            {
+              id: 'call-1',
+              type: 'function',
+              function: { name: 'fetch_document', arguments: '{invalid-json' },
+            },
+          ],
+        },
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+      }),
+    );
+
+    await expect(
+      executeGroqAgent({
+        input: 'Research the refund policy.',
+        config: DEFAULT_SIMULATION_CONFIG,
+        executionId: 'execution-groq-2',
+        signal: new AbortController().signal,
+        fetcher,
+        onEvent: async () => undefined,
+      }),
+    ).rejects.toThrow('Groq returned invalid JSON arguments for fetch_document.');
+  });
+
+  it('honours cancellation before making another inference request', async () => {
+    const controller = new AbortController();
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+      controller.abort();
+      throw new DOMException('Aborted', 'AbortError');
+    });
+
+    await expect(
+      executeGroqAgent({
+        input: 'Research the refund policy.',
+        config: DEFAULT_SIMULATION_CONFIG,
+        executionId: 'execution-groq-3',
+        signal: controller.signal,
+        fetcher,
+        onEvent: async () => undefined,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});

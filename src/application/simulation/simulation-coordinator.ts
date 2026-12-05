@@ -1,6 +1,9 @@
 import { RUNTIME_INTENTS } from '@/config/intents';
 import { resolveApproval, resumeApprovedExecution } from '../../domain/approval';
 import { transitionExecution } from '../../domain/state-machine';
+import type { TraceEvent } from '../../domain/model';
+import { createGroqExecution } from '../../runtime/groq-agent';
+import type { GroqAgentResult } from '../../runtime/groq-agent';
 import type {
   RuntimeCommand,
   RuntimeMessage,
@@ -13,12 +16,12 @@ type WorkspaceStoreName = 'agents' | 'agentVersions' | 'simulationConfigs';
 
 type WorkspaceMetadataRecord =
   | {
-      readonly id: 'agent_local_simulation';
+      readonly id: string;
       readonly name: string;
       readonly description: string;
     }
   | {
-      readonly id: 'agent_local_simulation_v1';
+      readonly id: string;
       readonly agentId: string;
       readonly version: string;
       readonly configurationHash: string;
@@ -62,6 +65,13 @@ export interface SimulationCoordinatorDependencies {
     executionIndex: number,
     executionId?: string,
   ) => SimulationRecord;
+  readonly simulateGroq?: (
+    input: string,
+    config: SimulationConfig,
+    executionId: string,
+    signal: AbortSignal,
+    onEvent: (event: TraceEvent) => Promise<void>,
+  ) => Promise<GroqAgentResult>;
   readonly send: (message: RuntimeMessage) => void;
   readonly delay: (milliseconds: number) => Promise<void>;
   readonly now: () => string;
@@ -77,6 +87,7 @@ export class SimulationCoordinator {
   private readonly activeRequests = new Map<string, boolean>();
   private readonly executionOwners = new Map<string, string>();
   private readonly activeRecords = new Map<string, SimulationRecord>();
+  private readonly abortControllers = new Map<string, AbortController>();
 
   constructor(private readonly dependencies: SimulationCoordinatorDependencies) {}
 
@@ -170,6 +181,106 @@ export class SimulationCoordinator {
     await this.persistRecord(failed, false);
   }
 
+  private async cancelInterruptedRecord(requestId: string): Promise<void> {
+    const record = this.activeRecords.get(requestId);
+
+    if (!record || record.execution.status !== 'running') return;
+
+    const completedAt = this.dependencies.now();
+    const event = {
+      id: `${record.execution.id}:cancelled:${requestId}`,
+      executionId: record.execution.id,
+      sequence: record.events.length,
+      timestamp: completedAt,
+      type: 'error' as const,
+      payload: { code: 'SIMULATION_CANCELLED', retryable: false },
+    };
+    const cancelled: SimulationRecord = {
+      ...record,
+      execution: {
+        ...record.execution,
+        status: transitionExecution(record.execution.status, 'cancelled'),
+        completedAt,
+      },
+      events: [...record.events, event],
+    };
+
+    await this.persistRecord(cancelled, false);
+  }
+
+  private async executeGroqRequest(
+    command: Extract<RuntimeCommand, { type: typeof RUNTIME_INTENTS.simulationStart }>,
+    config: SimulationConfig,
+    executionId: string,
+  ): Promise<string> {
+    if (!this.dependencies.simulateGroq) {
+      throw new Error('Groq execution is not configured in this runtime.');
+    }
+
+    const startedAt = this.dependencies.now();
+    const metadata = createGroqExecution(executionId, config, startedAt);
+    let current: SimulationRecord = { ...metadata, events: [] };
+    const controller = new AbortController();
+
+    this.executionOwners.set(executionId, command.requestId);
+    this.abortControllers.set(command.requestId, controller);
+
+    await this.dependencies.putWorkspaceRecord('agents', {
+      id: 'agent_groq',
+      name: 'Groq research agent',
+      description: 'LLM-driven agent using Groq inference and local fixture-backed tools.',
+    });
+    await this.dependencies.putWorkspaceRecord('agentVersions', {
+      id: 'agent_groq_v1',
+      agentId: 'agent_groq',
+      version: '1.0.0',
+      configurationHash: metadata.configHash,
+      createdAt: startedAt,
+    });
+    await this.dependencies.putWorkspaceRecord('simulationConfigs', {
+      id: metadata.configHash,
+      config,
+      algorithmVersion: metadata.algorithmVersion,
+      createdAt: startedAt,
+    });
+    await this.persistRecord(current, true);
+
+    const result = await this.dependencies.simulateGroq(
+      command.input,
+      config,
+      executionId,
+      controller.signal,
+      async (event) => {
+        if (controller.signal.aborted || !this.activeRequests.get(command.requestId)) {
+          throw new DOMException('Execution cancelled.', 'AbortError');
+        }
+
+        current = { ...current, events: [...current.events, event] };
+        await this.persistRecord(current, false);
+      },
+    );
+
+    if (controller.signal.aborted || !this.activeRequests.get(command.requestId)) {
+      throw new DOMException('Execution cancelled.', 'AbortError');
+    }
+
+    const completedAt = this.dependencies.now();
+
+    current = {
+      ...current,
+      execution: {
+        ...current.execution,
+        status: 'completed',
+        completedAt,
+        model: result.model,
+      },
+    };
+    await this.persistRecord(current, false);
+    this.executionOwners.delete(executionId);
+
+    return executionId;
+  }
+
   private async startSimulation(
     command: Extract<RuntimeCommand, { type: typeof RUNTIME_INTENTS.simulationStart }>,
   ): Promise<void> {
@@ -195,6 +306,29 @@ export class SimulationCoordinator {
 
       this.activeRequests.set(command.requestId, true);
       validateSimulationConfig(config);
+
+      if (command.provider === 'groq') {
+        const executionId = this.dependencies.createExecutionId();
+
+        await this.dependencies.withExecutionLock(executionId, async () =>
+          this.executeGroqRequest(command, config, executionId),
+        );
+        executionIds.push(executionId);
+        completedCount = 1;
+        await this.dependencies.finishRequest(command.requestId, 'completed');
+        this.post({
+          type: RUNTIME_INTENTS.simulationProgress,
+          completed: completedCount,
+          total: 1,
+        });
+        this.post({
+          type: RUNTIME_INTENTS.commandAccepted,
+          requestId: command.requestId,
+          executionId,
+        });
+
+        return;
+      }
 
       for (let offset = 0; offset < config.executionCount; offset += batchSize) {
         if (!this.activeRequests.get(command.requestId)) break;
@@ -323,7 +457,11 @@ export class SimulationCoordinator {
       });
     } catch (error) {
       try {
-        await this.failInterruptedRecord(command.requestId, error);
+        if (this.abortControllers.get(command.requestId)?.signal.aborted) {
+          await this.cancelInterruptedRecord(command.requestId);
+        } else {
+          await this.failInterruptedRecord(command.requestId, error);
+        }
       } catch (persistenceError) {
         this.createRequestError(command.requestId, persistenceError);
       }
@@ -340,10 +478,15 @@ export class SimulationCoordinator {
         }
       }
 
-      this.createRequestError(command.requestId, error);
+      if (this.abortControllers.get(command.requestId)?.signal.aborted) {
+        this.post({ type: RUNTIME_INTENTS.commandAccepted, requestId: command.requestId });
+      } else {
+        this.createRequestError(command.requestId, error);
+      }
     } finally {
       this.activeRequests.delete(command.requestId);
       this.activeRecords.delete(command.requestId);
+      this.abortControllers.delete(command.requestId);
 
       for (const [executionId, owner] of this.executionOwners) {
         if (owner === command.requestId) this.executionOwners.delete(executionId);
@@ -366,6 +509,7 @@ export class SimulationCoordinator {
     }
 
     this.activeRequests.set(owner, false);
+    this.abortControllers.get(owner)?.abort();
     this.post({
       type: RUNTIME_INTENTS.commandAccepted,
       requestId: command.requestId,

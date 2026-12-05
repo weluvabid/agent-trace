@@ -8,6 +8,7 @@ import type {
   SimulationRecord,
 } from '../../runtime/contracts';
 import { SimulationCoordinator } from './simulation-coordinator';
+import type { SimulationCoordinatorDependencies } from './simulation-coordinator';
 
 function createRecord(id: string): SimulationRecord {
   return {
@@ -49,6 +50,7 @@ function createHarness(options?: {
     readonly existing?: { readonly executionIds: readonly string[] };
   }>;
   readonly delay?: (milliseconds: number) => Promise<void>;
+  readonly simulateGroq?: SimulationCoordinatorDependencies['simulateGroq'];
 }) {
   const records = new Map<string, SimulationRecord>();
   const messages: RuntimeMessage[] = [];
@@ -77,6 +79,7 @@ function createHarness(options?: {
     withExecutionLock: async <T>(_id: string, task: () => Promise<T>): Promise<T> => task(),
     putWorkspaceRecord: async () => undefined,
     simulate,
+    simulateGroq: options?.simulateGroq,
     send: (message) => messages.push(message),
     delay: options?.delay ?? (async () => undefined),
     now: () => '2026-12-05T00:00:02.000Z',
@@ -116,6 +119,102 @@ describe('SimulationCoordinator', () => {
       type: RUNTIME_INTENTS.commandAccepted,
       executionId: 'execution-1',
     });
+  });
+
+  it('persists Groq inference events incrementally and records the resolved model', async () => {
+    const simulateGroq: NonNullable<SimulationCoordinatorDependencies['simulateGroq']> = async (
+      _input,
+      _config,
+      executionId,
+      _signal,
+      onEvent,
+    ) => {
+      await onEvent({
+        id: `${executionId}:evt:0`,
+        executionId,
+        sequence: 0,
+        timestamp: '2026-12-05T00:00:01.000Z',
+        type: 'input',
+        payload: { text: 'test input', source: 'groq' },
+      });
+
+      return {
+        model: 'test-model',
+        usage: { promptTokens: 20, completionTokens: 10, totalTokens: 30 },
+        toolCalls: 0,
+        steps: 1,
+      };
+    };
+    const harness = createHarness({ simulateGroq });
+
+    await harness.coordinator.handle(startCommand({ provider: 'groq' }));
+
+    const record = harness.records.get('execution-1');
+
+    expect(record?.execution).toMatchObject({
+      status: 'completed',
+      isSimulated: false,
+      provider: 'groq',
+      model: 'test-model',
+    });
+    expect(record?.events).toHaveLength(1);
+    expect(harness.insert).toHaveBeenCalledTimes(1);
+    expect(harness.update).toHaveBeenCalled();
+    expect(harness.finishRequest).toHaveBeenCalledWith(
+      'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      'completed',
+    );
+  });
+
+  it('aborts an in-flight Groq request and persists a cancelled execution', async () => {
+    const simulateGroq: NonNullable<SimulationCoordinatorDependencies['simulateGroq']> = async (
+      _input,
+      _config,
+      executionId,
+      signal,
+      onEvent,
+    ) => {
+      const aborted = new Promise<never>((_resolve, reject) => {
+        signal.addEventListener(
+          'abort',
+          () => reject(new DOMException('Execution cancelled.', 'AbortError')),
+          { once: true },
+        );
+      });
+
+      await onEvent({
+        id: `${executionId}:evt:0`,
+        executionId,
+        sequence: 0,
+        timestamp: '2026-12-05T00:00:01.000Z',
+        type: 'input',
+        payload: { text: 'test input', source: 'groq' },
+      });
+      await coordinator.handle({
+        type: RUNTIME_INTENTS.simulationCancel,
+        requestId: 'b1b2c3d4-e5f6-4789-a012-123456789abc',
+        executionId,
+      });
+
+      return aborted;
+    };
+    const harness = createHarness({ simulateGroq });
+    const coordinator: SimulationCoordinator = harness.coordinator;
+
+    await coordinator.handle(startCommand({ provider: 'groq' }));
+
+    const record = harness.records.get('execution-1');
+
+    expect(record?.execution.status).toBe('cancelled');
+    expect(record?.events.at(-1)).toMatchObject({
+      type: 'error',
+      payload: { code: 'SIMULATION_CANCELLED', retryable: false },
+    });
+    expect(harness.finishRequest).toHaveBeenCalledWith(
+      'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      'failed',
+      'Execution cancelled.',
+    );
   });
 
   it('does not execute a request that has already been claimed', async () => {

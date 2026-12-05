@@ -10,6 +10,7 @@ import { SimulationWorkerClient } from '@/runtime/worker-client';
 import { useExecutionRecords } from '@/hooks/use-execution-records';
 
 export interface SimulationOptions {
+  readonly provider?: 'local_simulation' | 'groq';
   readonly inputText: string;
   readonly seed: number;
   readonly failureProbability: number;
@@ -45,10 +46,11 @@ export function useSimulationRuntime() {
       type: RUNTIME_INTENTS.simulationStart,
       requestId: crypto.randomUUID(),
       input: options.inputText,
+      provider: options.provider ?? 'local_simulation',
       config: {
         ...DEFAULT_SIMULATION_CONFIG,
         seed: options.seed,
-        executionCount: count,
+        executionCount: options.provider === 'groq' ? 1 : count,
         behaviour: {
           ...DEFAULT_SIMULATION_CONFIG.behaviour,
           toolFailureProbability: options.failureProbability / 100,

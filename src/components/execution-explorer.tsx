@@ -1,8 +1,16 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import type { ExecutionProvider } from '@/domain/model';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ExecutionGrid } from '@/components/execution-grid';
 import { ExecutionStatistics } from '@/features/executions/components/execution-statistics';
@@ -13,6 +21,7 @@ import { useSimulationRuntime } from '@/hooks/use-simulation-runtime';
 import { analysePopulation, wilsonInterval } from '@/runtime/statistics';
 
 export function ExecutionExplorer() {
+  const [provider, setProvider] = useState<ExecutionProvider>('local_simulation');
   const {
     records,
     busy,
@@ -42,7 +51,8 @@ export function ExecutionExplorer() {
   );
 
   const runSimulation = (): void => {
-    startSimulation(configuration.executionCount, {
+    startSimulation(provider === 'groq' ? 1 : configuration.executionCount, {
+      provider,
       inputText: configuration.inputText,
       seed: configuration.seed,
       failureProbability: configuration.failureProbability,
@@ -71,15 +81,28 @@ export function ExecutionExplorer() {
               </p>
               <h1 className="mt-1 text-2xl font-semibold tracking-tight">Executions</h1>
               <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-                Each row is one simulated attempt at your task. Open a run to inspect the decisions,
+                Each row is one agent attempt at your task. Open a run to inspect the decisions,
                 tool calls, retries and approval steps that produced its outcome.
               </p>
               <p className="mt-2 text-xs text-muted-foreground">
-                An execution is one attempt by the simulated agent to complete the task. Run several
-                to see how failures, retries and approvals change the results.
+                An execution is one attempt by the selected agent runtime. Use local simulation for
+                reproducible behaviour or Groq for live model inference.
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                value={provider}
+                onValueChange={(value) => setProvider(value as ExecutionProvider)}
+                disabled={busy}
+              >
+                <SelectTrigger aria-label="Execution provider" className="w-[190px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="local_simulation">Local simulation</SelectItem>
+                  <SelectItem value="groq">Groq inference</SelectItem>
+                </SelectContent>
+              </Select>
               {busy && activeExecutionId ? (
                 <Button variant="outline" onClick={cancelSimulation}>
                   Cancel current
@@ -89,7 +112,8 @@ export function ExecutionExplorer() {
                 onClick={runSimulation}
                 disabled={busy || !hydrated || !configuration.inputText.trim()}
               >
-                <Play className="mr-2 size-4" /> Run {configuration.executionCount} runs
+                <Play className="mr-2 size-4" />
+                {provider === 'groq' ? 'Run with Groq' : `Run ${configuration.executionCount} runs`}
               </Button>
             </div>
           </section>
@@ -97,11 +121,13 @@ export function ExecutionExplorer() {
           <SimulationPresetControl
             selectedPreset={selectedPreset}
             disabled={busy}
+            presetsDisabled={provider === 'groq'}
             onSelect={applyPreset}
             onOpenSettings={openSettings}
           />
           <SimulationSettingsDialog
             open={settingsOpen}
+            provider={provider}
             onOpenChange={setSettingsOpen}
             draft={draft}
             onDraftChange={setDraft}
@@ -151,7 +177,11 @@ export function ExecutionExplorer() {
             </Collapsible>
           </section>
           <section className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-xs text-muted-foreground">
-            <span>Local simulation · Seeded, reproducible behaviour · Not live LLM inference</span>
+            <span>
+              {provider === 'groq'
+                ? 'Groq inference · Local fixture-backed tools · One execution per request'
+                : 'Local simulation · Seeded, reproducible behaviour · No external inference'}
+            </span>
             <span>
               Completion {(statistics.completionRate * 100).toFixed(1)}% · 95% Wilson CI{' '}
               {(completionInterval[0] * 100).toFixed(0)}–{(completionInterval[1] * 100).toFixed(0)}%

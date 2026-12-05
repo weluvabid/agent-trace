@@ -12,6 +12,7 @@ import {
 import { withExecutionLock } from '../persistence/ownership';
 import { putWorkspaceRecord } from '../persistence/workspace';
 import { simulateExecution } from '../runtime/simulator';
+import { executeGroqAgent } from '../runtime/groq-agent';
 import type { RuntimeCommand, RuntimeMessage } from '../runtime/contracts';
 import { runtimeCommandSchema } from '../runtime/protocol';
 
@@ -36,6 +37,8 @@ const coordinator = new SimulationCoordinator({
   withExecutionLock,
   putWorkspaceRecord,
   simulate: simulateExecution,
+  simulateGroq: (input, config, executionId, signal, onEvent) =>
+    executeGroqAgent({ input, config, executionId, signal, onEvent }),
   send: post,
   delay: (milliseconds): Promise<void> =>
     new Promise<void>((resolve) => scope.setTimeout(resolve, milliseconds)),

@@ -39,6 +39,8 @@ export interface AgentVersion {
   readonly createdAt: string;
 }
 
+export type ExecutionProvider = 'local_simulation' | 'groq';
+
 export interface Execution {
   readonly id: string;
   readonly agentVersionId: string;
@@ -46,6 +48,8 @@ export interface Execution {
   readonly startedAt: string;
   readonly completedAt?: string;
   readonly isSimulated: boolean;
+  readonly provider?: ExecutionProvider;
+  readonly model?: string;
 }
 
 export interface TraceEvent<TPayload = unknown> {

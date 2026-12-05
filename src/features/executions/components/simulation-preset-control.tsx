@@ -18,6 +18,7 @@ import {
 interface SimulationPresetControlProps {
   readonly selectedPreset: SelectedPreset;
   readonly disabled: boolean;
+  readonly presetsDisabled?: boolean;
   readonly onSelect: (preset: SelectedPreset) => void;
   readonly onOpenSettings: () => void;
 }
@@ -25,6 +26,7 @@ interface SimulationPresetControlProps {
 export function SimulationPresetControl({
   selectedPreset,
   disabled,
+  presetsDisabled = false,
   onSelect,
   onOpenSettings,
 }: SimulationPresetControlProps) {
@@ -33,7 +35,7 @@ export function SimulationPresetControl({
       <div className="min-w-0 flex-1 space-y-1">
         <FieldLabel htmlFor="simulation-preset">Behaviour preset</FieldLabel>
         <Select
-          disabled={disabled}
+          disabled={disabled || presetsDisabled}
           value={selectedPreset}
           onValueChange={(value) => onSelect(value as SelectedPreset)}
         >
@@ -50,9 +52,11 @@ export function SimulationPresetControl({
           </SelectContent>
         </Select>
         <p className="text-xs text-muted-foreground">
-          {selectedPreset === 'custom'
-            ? 'Custom parameters. Open settings to review or adjust the execution.'
-            : simulationPresets.find((preset) => preset.id === selectedPreset)?.description}
+          {presetsDisabled
+            ? 'Behaviour presets apply to local simulation. Groq selects tools through model inference.'
+            : selectedPreset === 'custom'
+              ? 'Custom parameters. Open settings to review or adjust the execution.'
+              : simulationPresets.find((preset) => preset.id === selectedPreset)?.description}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-2">

@@ -37,6 +37,7 @@ export const runtimeCommandSchema = z.discriminatedUnion('type', [
       requestId: requestIdSchema,
       config: simulationConfigSchema,
       input: z.string().min(1).max(12_000),
+      provider: z.enum(['local_simulation', 'groq']).optional(),
     })
     .strict(),
   z

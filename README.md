@@ -32,7 +32,7 @@ pnpm check
 
 - `src/domain/` — execution contracts, state transitions, and approval invariants.
 - `src/application/` — application workflows and shared client-side state; Zustand stores hold ephemeral state while IndexedDB remains authoritative.
-- `src/runtime/` — seeded random generation, rule-based simulation policy, simulated tools, worker protocol, and population statistics.
+- `src/runtime/` — seeded random generation, rule-based simulation policy, Groq agent loop, local fixture tools, worker protocol, and population statistics.
 - `src/workers/` — dedicated Web Worker adapter for runtime messages, scheduling, and cross-tab notifications; simulation orchestration lives in `src/application/simulation/`.
 - `src/persistence/` — IndexedDB workspace, execution repository, request ledger, worker ownership, and recovery.
 - `src/trace-engine/` — trace reconstruction and integrity diagnostics.
@@ -69,3 +69,19 @@ Clearing site data removes the local workspace. Data is not synchronized between
 The runtime supports a seed, execution count, step bound, tool failure probability, approval probability, mean tool latency, latency dispersion, environmental degradation probability, and bounded retry policy.
 
 Population statistics include completion and failure rates, mean, median, and P95 duration, plus Wilson confidence intervals.
+
+## Groq inference
+
+The execution explorer supports two runtimes:
+
+- **Local simulation** uses the seeded, rule-based policy and is reproducible.
+- **Groq inference** uses the configured Groq chat model to select tools and produce a final response. Tool calls execute against the existing local fixture tools; they do not access external business systems.
+
+Copy `.env.example` to `.env.local` and configure the server-only credentials:
+
+```sh
+GROQ_API_KEY=your-groq-api-key
+GROQ_MODEL=your-groq-model-id
+```
+
+Restart the Next.js development server after changing environment variables. The API key is read only by `src/app/api/runtime/provider/route.ts`; it is never sent to the browser or Web Worker. Groq runs one execution per request. Model output is not seed-reproducible; the runtime records model-selected tool calls, fixture results, model identity, token usage, and the final output in the persisted trace.

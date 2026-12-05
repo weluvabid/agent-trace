@@ -108,28 +108,11 @@ const navigation = [
   { href: '/how-it-works', label: 'How this works', icon: CircleHelp },
 ] as const;
 
-function routeLabel(pathname: string): string {
-  if (pathname.startsWith('/agents')) return 'Agents';
-
-  if (pathname.startsWith('/evaluations')) return 'Evaluations';
-
-  if (pathname.startsWith('/compare')) return 'Comparisons';
-
-  if (pathname.startsWith('/settings')) return 'Settings';
-
-  if (pathname.startsWith('/how-it-works')) return 'How this works';
-
-  if (pathname.startsWith('/executions/')) return 'Execution inspector';
-
-  return 'Executions';
-}
-
 export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNode }>) {
   const pathname = usePathname();
   const dispatchCreate = (action: string): void => {
     window.dispatchEvent(new CustomEvent('agenttrace:create', { detail: action }));
   };
-  const activeLabel = routeLabel(pathname);
 
   return (
     <SidebarProvider>
@@ -159,7 +142,11 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
                 <SidebarMenuItem key={href}>
                   <SidebarMenuButton
                     asChild
-                    isActive={pathname === href || (href !== '/' && pathname.startsWith(href))}
+                    isActive={
+                      href === '/'
+                        ? pathname === '/' || pathname.startsWith('/executions/')
+                        : pathname === href || pathname.startsWith(href)
+                    }
                     tooltip={label}
                   >
                     <Link href={href}>
@@ -187,9 +174,7 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
       <SidebarInset className="min-w-0 flex w-auto min-h-svh flex-1 flex-col">
         <header className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur sm:px-6">
           <SidebarTrigger />
-          <span className="text-sm text-muted-foreground">Workspace</span>
-          <span className="text-muted-foreground">/</span>
-          <span className="text-sm font-medium">{activeLabel}</span>
+          <span className="text-sm font-medium text-foreground">Workspace</span>
           <div className="ml-auto flex items-center gap-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

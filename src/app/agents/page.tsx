@@ -507,14 +507,14 @@ export default function AgentsPage() {
             </Card>
 
             <section className="space-y-3">
-              <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+              <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-end sm:justify-between">
                 <div>
                   <h2 className="text-lg font-semibold">Execution history</h2>
                   <p className="text-sm text-muted-foreground">
                     Search and inspect runs for this agent.
                   </p>
                 </div>
-                <p className="text-xs text-muted-foreground">
+                <p className="mt-1 text-xs text-muted-foreground sm:mt-0 sm:shrink-0">
                   {agentExecutions.length.toLocaleString()} total executions
                 </p>
               </div>

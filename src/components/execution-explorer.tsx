@@ -63,7 +63,7 @@ export function ExecutionExplorer() {
           <ExecutionStatistics statistics={statistics} />
 
           <section className="space-y-3">
-            <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-end sm:justify-between">
               <div className="min-w-0">
                 <h2 className="text-base font-semibold">Execution explorer</h2>
                 <p className="text-xs text-muted-foreground">
@@ -71,7 +71,7 @@ export function ExecutionExplorer() {
                   inspect its trace.
                 </p>
               </div>
-              <p className="shrink-0 text-xs text-muted-foreground">
+              <p className="mt-1 text-xs text-muted-foreground sm:mt-0 sm:shrink-0">
                 {records.length.toLocaleString()} total executions
               </p>
             </div>

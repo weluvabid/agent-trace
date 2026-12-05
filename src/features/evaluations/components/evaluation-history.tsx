@@ -246,7 +246,7 @@ export function EvaluationHistory({ results, onInspect }: EvaluationHistoryProps
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-end justify-between gap-3">
+      <CardHeader className="flex flex-col items-start gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0 space-y-1">
           <CardTitle className="text-base">Evaluation history</CardTitle>
           <p className="text-xs text-muted-foreground">
@@ -254,7 +254,7 @@ export function EvaluationHistory({ results, onInspect }: EvaluationHistoryProps
             evaluation run.
           </p>
         </div>
-        <p className="shrink-0 text-xs text-muted-foreground">
+        <p className="mt-1 text-xs text-muted-foreground sm:mt-0 sm:shrink-0">
           {results.length.toLocaleString()} total evaluations
         </p>
       </CardHeader>

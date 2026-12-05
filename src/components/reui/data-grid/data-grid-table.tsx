@@ -1102,7 +1102,9 @@ function DataGridTableBase({ children }: { children: ReactNode }) {
         /* Pinned-edge separators are inset box-shadows, which are physical;
            this sign flips them under RTL so each stays on its inline seam. */
         "rtl:[--data-grid-dir:-1]",
-        props.tableLayout?.columnsResizable ? "min-w-0" : "w-full min-w-full",
+        props.tableLayout?.columnsResizable
+          ? "min-w-0"
+          : "w-full min-w-full max-sm:min-w-[720px]",
         props.tableLayout?.width === "auto" ? "table-auto" : "table-fixed",
         !props.tableLayout?.columnsResizable && "",
         !props.tableLayout?.columnsDraggable &&

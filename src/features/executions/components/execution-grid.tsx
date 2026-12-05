@@ -77,7 +77,6 @@ export function ExecutionGrid({ records }: { readonly records: readonly Simulati
       <ExecutionGridToolbar
         search={search}
         selectedStatuses={selectedStatuses}
-        matchingCount={filteredRecords.length}
         onSearchChange={(value) => {
           setSearch(value);
           setPagination((current) => ({ ...current, pageIndex: 0 }));

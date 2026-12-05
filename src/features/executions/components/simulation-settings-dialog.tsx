@@ -15,6 +15,7 @@ import {
   FieldSet,
 } from '@/components/ui/field';
 import { Slider } from '@/components/ui/slider';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
   SelectContent,
@@ -106,6 +107,22 @@ export function SimulationSettingsDialog({
                   </SelectContent>
                 </Select>
               </Field>
+              {selectedScenario ? (
+                <Field>
+                  <FieldLabel htmlFor="scenario-prompt">Scenario prompt</FieldLabel>
+                  <Textarea
+                    id="scenario-prompt"
+                    value={selectedScenario.prompt}
+                    readOnly
+                    disabled
+                    rows={4}
+                    className="min-h-24 resize-y font-mono text-xs leading-5 disabled:opacity-100 disabled:text-muted-foreground"
+                  />
+                  <FieldDescription>
+                    This prompt is sent as provided when the scenario runs.
+                  </FieldDescription>
+                </Field>
+              ) : null}
               {selectedScenario ? (
                 <Alert>
                   <Info />

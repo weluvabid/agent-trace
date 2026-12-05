@@ -18,7 +18,6 @@ import {
   ShieldCheck,
   CircleHelp,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -106,6 +105,7 @@ const navigation = [
   { href: '/evaluations', label: 'Evaluations', icon: ShieldCheck },
   { href: '/compare', label: 'Comparisons', icon: GitCompareArrows },
   { href: '/settings', label: 'Settings', icon: Settings },
+  { href: '/how-it-works', label: 'How this works', icon: CircleHelp },
 ] as const;
 
 function routeLabel(pathname: string): string {
@@ -116,6 +116,8 @@ function routeLabel(pathname: string): string {
   if (pathname.startsWith('/compare')) return 'Comparisons';
 
   if (pathname.startsWith('/settings')) return 'Settings';
+
+  if (pathname.startsWith('/how-it-works')) return 'How this works';
 
   if (pathname.startsWith('/executions/')) return 'Execution inspector';
 
@@ -146,12 +148,6 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
             <span className="truncate text-base font-semibold tracking-tight group-data-[collapsible=icon]:hidden">
               AgentTrace
             </span>
-            <Badge
-              variant="secondary"
-              className="ml-auto text-xs group-data-[collapsible=icon]:hidden"
-            >
-              BETA
-            </Badge>
           </div>
         </SidebarHeader>
         <SidebarSeparator />
@@ -277,10 +273,6 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
                 </div>
               </DialogContent>
             </Dialog>
-            <div className="hidden items-center gap-2 sm:flex">
-              <Badge variant="outline">Browser runtime</Badge>
-              <Badge variant="secondary">IndexedDB</Badge>
-            </div>
           </div>
         </header>
         <div className="min-w-0 flex-1">

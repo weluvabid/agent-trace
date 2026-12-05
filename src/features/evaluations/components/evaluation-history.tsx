@@ -14,18 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import {
-  Combobox,
-  ComboboxChip,
-  ComboboxChips,
-  ComboboxChipsInput,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxItem,
-  ComboboxList,
-  ComboboxValue,
-  useComboboxAnchor,
-} from '@/components/ui/combobox';
+import { MultiSelect } from '@/components/ui/multi-select';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import {
   Pagination,
@@ -51,7 +40,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   EVALUATION_STATUSES,
   evaluationSuiteKey,
@@ -70,7 +58,6 @@ export function EvaluationHistory({ results, onInspect }: EvaluationHistoryProps
   const [historySearch, setHistorySearch] = useState('');
   const [historyStatuses, setHistoryStatuses] = useState<string[]>([]);
   const [historySuites, setHistorySuites] = useState<string[]>([]);
-  const historySuiteAnchor = useComboboxAnchor();
   const [paginationState, setPaginationState] = useState<{
     readonly pagination: PaginationState;
     readonly resultCount: number;
@@ -259,133 +246,79 @@ export function EvaluationHistory({ results, onInspect }: EvaluationHistoryProps
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Evaluation history</CardTitle>
-        <p className="text-xs text-muted-foreground">
-          Immutable result snapshots persisted in this browser. Each row represents a distinct
-          evaluation run.
+      <CardHeader className="flex flex-row items-end justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <CardTitle className="text-base">Evaluation history</CardTitle>
+          <p className="text-xs text-muted-foreground">
+            Immutable result snapshots persisted in this browser. Each row represents a distinct
+            evaluation run.
+          </p>
+        </div>
+        <p className="shrink-0 text-xs text-muted-foreground">
+          {results.length.toLocaleString()} total evaluations
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="flex flex-col gap-2">
-          <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
-            <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-              <div className="relative w-full min-w-0 sm:flex-1 sm:basis-64">
-                <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
-                <Input
-                  className="pl-9"
-                  value={historySearch}
-                  onChange={(event) => {
-                    setHistorySearch(event.target.value);
-                    setHistoryPagination((current) => ({ ...current, pageIndex: 0 }));
-                  }}
-                  placeholder="Search execution, suite, agent version..."
-                  aria-label="Search evaluations"
-                />
-              </div>
-              <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-                <Select
-                  value={historyStatuses[0] ?? 'all'}
-                  onValueChange={(value) => {
-                    setHistoryStatuses(value === 'all' ? [] : [value]);
-                    setHistoryPagination((current) => ({ ...current, pageIndex: 0 }));
-                  }}
-                >
-                  <SelectTrigger
-                    className="w-full sm:w-40"
-                    aria-label="Filter evaluations by result"
-                  >
-                    <SelectValue placeholder="All results" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All results</SelectItem>
-                    {EVALUATION_STATUSES.map((status) => (
-                      <SelectItem key={status} value={status}>
-                        {status === 'passed' ? 'Passed' : 'Failed'}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Combobox
-                  multiple
-                  autoHighlight
-                  items={historySuiteOptions}
-                  value={historySuites}
-                  onValueChange={(values) => {
-                    setHistorySuites(values);
-                    setHistoryPagination((current) => ({ ...current, pageIndex: 0 }));
-                  }}
-                >
-                  <ComboboxChips
-                    ref={historySuiteAnchor}
-                    className="min-h-9 w-full flex-nowrap sm:min-w-64 sm:flex-1"
-                    aria-label="Filter evaluations by suite"
-                  >
-                    <ComboboxValue>
-                      {(values) => (
-                        <>
-                          {values.length > 0 && (
-                            <ComboboxChip key={values[0]} className="max-w-[13rem] truncate">
-                              {evaluationSuiteLabel(values[0], results)}
-                            </ComboboxChip>
-                          )}
-                          {values.length > 1 && (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <span className="shrink-0 cursor-help rounded-md px-1.5 py-1 text-xs text-muted-foreground underline decoration-dotted underline-offset-4">
-                                  +{values.length - 1} more
-                                </span>
-                              </TooltipTrigger>
-                              <TooltipContent side="bottom" align="start" className="max-w-80">
-                                <div className="space-y-1">
-                                  {values.map((value: string) => (
-                                    <p key={value}>{evaluationSuiteLabel(value, results)}</p>
-                                  ))}
-                                </div>
-                              </TooltipContent>
-                            </Tooltip>
-                          )}
-                          <ComboboxChipsInput
-                            className="min-w-16 flex-1"
-                            placeholder={values.length ? 'Add suite…' : 'Filter suites…'}
-                          />
-                        </>
-                      )}
-                    </ComboboxValue>
-                  </ComboboxChips>
-                  <ComboboxContent anchor={historySuiteAnchor}>
-                    <ComboboxEmpty>No matching suites.</ComboboxEmpty>
-                    <ComboboxList>
-                      {(value) => (
-                        <ComboboxItem key={value} value={value}>
-                          {evaluationSuiteLabel(value, results)}
-                        </ComboboxItem>
-                      )}
-                    </ComboboxList>
-                  </ComboboxContent>
-                </Combobox>
-              </div>
-            </div>
-            <div className="flex justify-end">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setHistorySearch('');
-                  setHistoryStatuses([]);
-                  setHistorySuites([]);
+        <div className="space-y-2">
+          <div className="grid min-w-0 gap-2 xl:grid-cols-[minmax(16rem,0.85fr)_minmax(13rem,0.7fr)_minmax(16rem,1fr)_auto] xl:items-center">
+            <div className="relative min-w-0">
+              <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
+              <Input
+                className="pl-9"
+                value={historySearch}
+                onChange={(event) => {
+                  setHistorySearch(event.target.value);
                   setHistoryPagination((current) => ({ ...current, pageIndex: 0 }));
-                  setHistorySorting([{ id: 'evaluatedAt', desc: true }]);
                 }}
-              >
-                Reset view
-              </Button>
+                placeholder="Search execution, suite, agent version..."
+                aria-label="Search evaluations"
+              />
             </div>
+            <MultiSelect
+              value={historyStatuses}
+              onValueChange={(values) => {
+                setHistoryStatuses(values);
+                setHistoryPagination((current) => ({ ...current, pageIndex: 0 }));
+              }}
+              options={EVALUATION_STATUSES.map((status) => ({
+                value: status,
+                label: status === 'passed' ? 'Passed' : 'Failed',
+              }))}
+              placeholder="All results"
+              ariaLabel="Filter evaluations by result"
+              singleLine
+              maxCount={1}
+            />
+            <MultiSelect
+              value={historySuites}
+              onValueChange={(values) => {
+                setHistorySuites(values);
+                setHistoryPagination((current) => ({ ...current, pageIndex: 0 }));
+              }}
+              options={historySuiteOptions.map((value) => ({
+                value,
+                label: evaluationSuiteLabel(value, results),
+              }))}
+              placeholder="All suites"
+              ariaLabel="Filter evaluations by suite"
+              singleLine
+              maxCount={1}
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setHistorySearch('');
+                setHistoryStatuses([]);
+                setHistorySuites([]);
+                setHistoryPagination((current) => ({ ...current, pageIndex: 0 }));
+                setHistorySorting([{ id: 'evaluatedAt', desc: true }]);
+              }}
+            >
+              Reset view
+            </Button>
           </div>
-          <p className="text-right text-xs text-muted-foreground">
-            {filteredResults.length.toLocaleString()} matching evaluations
-          </p>
         </div>
         <DataGrid
           table={historyTable}

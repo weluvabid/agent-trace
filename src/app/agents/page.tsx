@@ -15,6 +15,7 @@ import { listWorkspaceRecords } from '@/persistence/workspace';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { MultiSelect } from '@/components/ui/multi-select';
 import {
   Pagination,
   PaginationContent,
@@ -66,8 +67,6 @@ const DEFAULT_AGENTS: readonly AgentRecord[] = [
 ];
 
 const PAGE_SIZES = [10, 25, 50] as const;
-
-type StatusFilter = 'all' | ExecutionStatus;
 
 function belongsToAgent(record: SimulationRecord, agentId: string): boolean {
   if (agentId === 'agent_groq') {
@@ -190,7 +189,7 @@ export default function AgentsPage() {
   const [evaluations, setEvaluations] = useState<readonly EvaluationResult[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<StatusFilter>('all');
+  const [statuses, setStatuses] = useState<ExecutionStatus[]>([]);
   const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(10);
   const [pageIndex, setPageIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -269,11 +268,11 @@ export default function AgentsPage() {
     return agentExecutions.filter((record) => {
       const matchesSearch =
         !normalizedSearch || record.execution.id.toLowerCase().includes(normalizedSearch);
-      const matchesStatus = status === 'all' || record.execution.status === status;
+      const matchesStatus = statuses.length === 0 || statuses.includes(record.execution.status);
 
       return matchesSearch && matchesStatus;
     });
-  }, [agentExecutions, search, status]);
+  }, [agentExecutions, search, statuses]);
   const pageCount = Math.max(1, Math.ceil(filteredExecutions.length / pageSize));
   const safePageIndex = Math.min(pageIndex, pageCount - 1);
   const firstRow = filteredExecutions.length === 0 ? 0 : safePageIndex * pageSize + 1;
@@ -301,7 +300,7 @@ export default function AgentsPage() {
   function changeAgent(agentId: string): void {
     setSelectedAgentId(agentId);
     setSearch('');
-    setStatus('all');
+    setStatuses([]);
     setPageIndex(0);
     setSorting([{ id: 'startedAt', desc: true }]);
   }
@@ -520,8 +519,8 @@ export default function AgentsPage() {
                 </p>
               </div>
 
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <div className="relative flex-1">
+              <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(16rem,0.85fr)_minmax(16rem,1fr)]">
+                <div className="relative min-w-0">
                   <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     value={search}
@@ -534,26 +533,31 @@ export default function AgentsPage() {
                     className="pl-9"
                   />
                 </div>
-                <Select
-                  value={status}
-                  onValueChange={(value) => {
-                    setStatus(value as StatusFilter);
+                <MultiSelect
+                  value={statuses}
+                  onValueChange={(values) => {
+                    setStatuses(values as ExecutionStatus[]);
                     setPageIndex(0);
                   }}
-                >
-                  <SelectTrigger className="w-full sm:w-48" aria-label="Filter by execution status">
-                    <SelectValue placeholder="All statuses" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All statuses</SelectItem>
-                    <SelectItem value="queued">Queued</SelectItem>
-                    <SelectItem value="running">Running</SelectItem>
-                    <SelectItem value="waiting_approval">Waiting approval</SelectItem>
-                    <SelectItem value="completed">Completed</SelectItem>
-                    <SelectItem value="failed">Failed</SelectItem>
-                    <SelectItem value="cancelled">Cancelled</SelectItem>
-                  </SelectContent>
-                </Select>
+                  options={[
+                    'queued',
+                    'running',
+                    'waiting_approval',
+                    'completed',
+                    'failed',
+                    'cancelled',
+                  ].map((value) => ({
+                    value,
+                    label:
+                      value === 'waiting_approval'
+                        ? 'Waiting for human approval'
+                        : value.charAt(0).toUpperCase() + value.slice(1),
+                  }))}
+                  placeholder="All statuses"
+                  ariaLabel="Filter by execution status"
+                  singleLine
+                  maxCount={1}
+                />
               </div>
 
               <DataGrid

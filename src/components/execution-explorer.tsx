@@ -63,11 +63,16 @@ export function ExecutionExplorer() {
           <ExecutionStatistics statistics={statistics} />
 
           <section className="space-y-3">
-            <div>
-              <h2 className="text-base font-semibold">Execution explorer</h2>
-              <p className="text-xs text-muted-foreground">
-                Search, filter, sort and paginate persisted executions. Select an execution to
-                inspect its trace.
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold">Execution explorer</h2>
+                <p className="text-xs text-muted-foreground">
+                  Search, filter, sort and paginate persisted executions. Select an execution to
+                  inspect its trace.
+                </p>
+              </div>
+              <p className="shrink-0 text-xs text-muted-foreground">
+                {records.length.toLocaleString()} total executions
               </p>
             </div>
             <ExecutionGrid records={records} />

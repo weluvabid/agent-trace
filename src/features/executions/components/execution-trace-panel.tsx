@@ -106,7 +106,10 @@ function EventDetails({ event }: { readonly event: TraceEvent }) {
           ))}
         </TabsContent>
         {readableText ? (
-          <TabsContent value="text" className="mt-3">
+          <TabsContent value="text" className="mt-3 space-y-2">
+            <div className="flex justify-end">
+              <CopyButton value={readableText} label="Text" />
+            </div>
             <article className="prose prose-sm dark:prose-invert max-h-[min(420px,45dvh)] max-w-none overflow-auto break-words rounded-md border bg-card p-4">
               <ReactMarkdown>{readableText}</ReactMarkdown>
             </article>

@@ -219,14 +219,16 @@ export default function SettingsPage() {
           <CardDescription>IndexedDB · Browser storage · Database version 3</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <dl className="divide-y rounded-md border px-4">
             {Object.entries(counts).map(([label, value]) => (
-              <div key={label} className="rounded-md border p-3">
-                <p className="text-xs capitalize text-muted-foreground">{label}</p>
-                <p className="mt-1 text-xl font-semibold tabular-nums">{loading ? '—' : value}</p>
+              <div key={label} className="flex items-center justify-between gap-4 py-3 text-sm">
+                <dt className="capitalize text-muted-foreground">
+                  {label.replace(/([A-Z])/g, ' $1')}
+                </dt>
+                <dd className="font-mono font-semibold tabular-nums">{loading ? '—' : value}</dd>
               </div>
             ))}
-          </div>
+          </dl>
           {counts.activeExecutions > 0 ? (
             <div className="rounded-md border p-4 space-y-3">
               <div>

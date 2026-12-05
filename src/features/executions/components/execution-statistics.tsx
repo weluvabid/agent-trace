@@ -1,4 +1,4 @@
-import { Card, CardContent } from '@/components/ui/card';
+import { Separator } from '@/components/ui/separator';
 import type { PopulationStatistics } from '@/runtime/statistics';
 
 interface ExecutionStatisticsProps {
@@ -7,26 +7,25 @@ interface ExecutionStatisticsProps {
 
 export function ExecutionStatistics({ statistics }: ExecutionStatisticsProps) {
   const metrics = [
-    ['Executions', String(statistics.sampleSize), 'Saved simulated attempts'],
-    ['Completed', `${statistics.completed}/${statistics.sampleSize}`, 'Reached a completed state'],
-    ['Failed', String(statistics.failed), 'Ended before producing a result'],
+    ['Executions', String(statistics.sampleSize)],
+    ['Completed', `${statistics.completed}/${statistics.sampleSize}`],
+    ['Failed', String(statistics.failed)],
     [
       'Median duration',
       statistics.medianDurationMs ? `${(statistics.medianDurationMs / 1000).toFixed(2)}s` : '—',
-      'Completed, failed or cancelled runs',
     ],
   ] as const;
 
   return (
-    <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {metrics.map(([label, value, detail]) => (
-        <Card key={label} className="py-4">
-          <CardContent>
-            <p className="text-xs text-muted-foreground">{label}</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
-            <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
-          </CardContent>
-        </Card>
+    <section aria-label="Execution statistics" className="rounded-lg border px-4">
+      {metrics.map(([label, value], index) => (
+        <div key={label}>
+          <div className="flex items-center justify-between gap-4 py-3 text-sm">
+            <span className="text-muted-foreground">{label}</span>
+            <span className="font-mono font-semibold tabular-nums">{value}</span>
+          </div>
+          {index < metrics.length - 1 ? <Separator /> : null}
+        </div>
       ))}
     </section>
   );

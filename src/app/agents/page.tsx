@@ -125,7 +125,7 @@ function createAgentExecutionColumns(): ColumnDef<DataGridFeatures, SimulationRe
             {row.original.execution.id}
           </Link>
           {row.original.execution.model ? (
-            <p className="text-[11px] text-muted-foreground">{row.original.execution.model}</p>
+            <p className="text-xs text-muted-foreground">{row.original.execution.model}</p>
           ) : null}
         </div>
       ),
@@ -299,7 +299,7 @@ export default function AgentsPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-[1500px] space-y-6 p-4 sm:p-6">
+    <main className="mx-auto w-full max-w-screen-2xl space-y-6 p-4 sm:p-6 lg:p-8">
       <header className="space-y-1">
         <p className="text-xs uppercase tracking-widest text-muted-foreground">
           Workspace / Agents

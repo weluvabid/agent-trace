@@ -19,7 +19,7 @@ export function ExecutionInspector({ scenario, trace }: ExecutionInspectorProps)
   });
 
   return (
-    <main className="mx-auto max-w-[1600px] space-y-5 p-4 sm:p-6">
+    <main className="mx-auto max-w-screen-2xl space-y-5 p-4 sm:p-6 lg:p-8">
       <ExecutionOverview
         execution={inspector.execution}
         durationMs={inspector.durationMs}

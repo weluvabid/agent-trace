@@ -68,9 +68,7 @@ function EventDetails({ event }: { readonly event: TraceEvent }) {
       <div className="mb-3 flex min-w-0 items-center gap-2">
         <CircleDot className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="truncate text-sm font-medium">{formatTraceEventType(event.type)}</span>
-        <span className="ml-auto truncate font-mono text-[10px] text-muted-foreground">
-          {event.id}
-        </span>
+        <span className="ml-auto truncate font-mono text-xs text-muted-foreground">{event.id}</span>
       </div>
       <Tabs defaultValue="payload">
         <TabsList className="w-full">
@@ -135,7 +133,7 @@ function RuntimeContext({
       </div>
       <div className="flex items-center justify-between text-xs">
         <span className="text-muted-foreground">Source</span>
-        <Badge variant="outline" className="text-[10px]">
+        <Badge variant="outline" className="text-xs">
           {sourceLabel}
         </Badge>
       </div>
@@ -162,7 +160,7 @@ export function ExecutionTracePanel({
               Steps are ordered by logical sequence, not event arrival time.
             </p>
           </div>
-          <Badge variant="outline" className="font-mono text-[10px]">
+          <Badge variant="outline" className="font-mono text-xs">
             {trace.events.length} events
           </Badge>
         </div>
@@ -211,7 +209,7 @@ export function ExecutionTracePanel({
                             {title}
                             {event.type === 'error' ? ' — Failed' : ''}
                           </span>
-                          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                          <span className="shrink-0 font-mono text-xs text-muted-foreground">
                             #{event.sequence}
                           </span>
                         </span>
@@ -221,7 +219,7 @@ export function ExecutionTracePanel({
                           </span>
                         ) : null}
                       </span>
-                      <span className="hidden shrink-0 font-mono text-[10px] text-muted-foreground sm:block">
+                      <span className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:block">
                         {formatTraceTimestamp(event.timestamp)}
                       </span>
                     </div>
@@ -231,7 +229,7 @@ export function ExecutionTracePanel({
                     <div className="min-w-0 space-y-4 p-4 sm:p-5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <CardTitle className="text-sm">Event inspector</CardTitle>
-                        <Badge variant="secondary" className="font-mono text-[10px]">
+                        <Badge variant="secondary" className="font-mono text-xs">
                           #{event.sequence}
                         </Badge>
                       </div>

@@ -199,7 +199,7 @@ export function EvaluationWorkbench() {
   }, []);
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-6xl space-y-6 p-4 sm:p-6 lg:p-8">
+    <div className="mx-auto w-full min-w-0 max-w-screen-2xl space-y-6 p-4 sm:p-6 lg:p-8">
       {persistenceError ? (
         <p role="alert" className="text-sm text-destructive">
           {persistenceError}

@@ -251,7 +251,7 @@ export function EvaluationHistory({ results, onInspect }: EvaluationHistoryProps
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-sm">Evaluation history</CardTitle>
+        <CardTitle className="text-base">Evaluation history</CardTitle>
         <p className="text-xs text-muted-foreground">
           Immutable result snapshots persisted in this browser. Each row represents a distinct
           evaluation run.

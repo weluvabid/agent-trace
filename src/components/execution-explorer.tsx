@@ -79,7 +79,7 @@ export function ExecutionExplorer() {
   return (
     <div className="min-h-screen bg-background">
       <div className="min-w-0">
-        <div className="mx-auto max-w-[1500px] space-y-6 p-4 sm:p-6">
+        <div className="mx-auto max-w-screen-2xl space-y-6 p-4 sm:p-6">
           {runtimeError || workspaceError ? (
             <p
               role="alert"
@@ -91,7 +91,7 @@ export function ExecutionExplorer() {
 
           <section className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="text-[11px] uppercase tracking-widest text-muted-foreground">
+              <p className="text-xs uppercase tracking-widest text-muted-foreground">
                 Observability / Execution log
               </p>
               <h1 className="mt-1 text-2xl font-semibold tracking-tight">Executions</h1>
@@ -126,7 +126,7 @@ export function ExecutionExplorer() {
 
           <section className="space-y-3">
             <div>
-              <h2 className="text-sm font-semibold">Execution explorer</h2>
+              <h2 className="text-base font-semibold">Execution explorer</h2>
               <p className="text-xs text-muted-foreground">
                 Search, filter, sort and paginate persisted executions. Select an execution to
                 inspect its trace.

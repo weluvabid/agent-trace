@@ -22,7 +22,7 @@ export const EXECUTION_GRID_COLUMNS: ColumnDef<DataGridFeatures, ExecutionGridRo
         >
           {row.original.id}
         </Link>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {row.original.record.execution.provider === 'groq'
             ? `Groq · ${row.original.record.execution.model ?? 'Model pending'}`
             : row.original.record.execution.isSimulated

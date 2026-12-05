@@ -365,9 +365,7 @@ export function EvaluationDialog({
                                             ].description
                                           }
                                         </p>
-                                        <p className="mt-1 font-mono text-[11px] opacity-75">
-                                          {tool}
-                                        </p>
+                                        <p className="mt-1 font-mono text-xs opacity-75">{tool}</p>
                                       </TooltipContent>
                                     </Tooltip>
                                   ))}
@@ -435,9 +433,7 @@ export function EvaluationDialog({
                                             ].description
                                           }
                                         </p>
-                                        <p className="mt-1 font-mono text-[11px] opacity-75">
-                                          {tool}
-                                        </p>
+                                        <p className="mt-1 font-mono text-xs opacity-75">{tool}</p>
                                       </TooltipContent>
                                     </Tooltip>
                                   ))}

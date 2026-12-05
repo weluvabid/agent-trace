@@ -88,7 +88,7 @@ export function VersionComparisonView() {
   return (
     <TooltipProvider delayDuration={300}>
       <div className="min-h-screen min-w-0 bg-background">
-        <div className="mx-auto min-w-0 max-w-6xl space-y-6 p-4 sm:p-6 lg:p-8">
+        <div className="mx-auto min-w-0 max-w-screen-2xl space-y-6 p-4 sm:p-6 lg:p-8">
           <section>
             <p className="text-xs text-muted-foreground">QUALITY / REGRESSION ANALYSIS</p>
             <h1 className="mt-1 text-2xl font-semibold tracking-tight">Compare executions</h1>

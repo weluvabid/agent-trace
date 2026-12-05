@@ -93,7 +93,7 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
             </span>
             <Badge
               variant="secondary"
-              className="ml-auto text-[10px] group-data-[collapsible=icon]:hidden"
+              className="ml-auto text-xs group-data-[collapsible=icon]:hidden"
             >
               BETA
             </Badge>
@@ -139,7 +139,7 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
             </div>
             <p className="mt-1 text-xs text-muted-foreground">Persisted in this browser</p>
           </div>
-          <p className="px-1 text-[11px] text-muted-foreground group-data-[collapsible=icon]:hidden">
+          <p className="px-1 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
             AgentTrace 0.2.0
           </p>
         </SidebarFooter>

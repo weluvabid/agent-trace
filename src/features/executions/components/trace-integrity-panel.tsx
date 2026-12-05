@@ -13,7 +13,7 @@ export function TraceIntegrityPanel({ trace }: { readonly trace: ReconstructedTr
         <div className="flex items-center justify-between gap-2">
           <CardTitle className="text-sm">Trace integrity</CardTitle>
           {hasIntegrityIssues ? (
-            <Badge variant="destructive" className="text-[10px]">
+            <Badge variant="destructive" className="text-xs">
               Attention required
             </Badge>
           ) : (
@@ -26,11 +26,11 @@ export function TraceIntegrityPanel({ trace }: { readonly trace: ReconstructedTr
       <CardContent className="space-y-3 p-4">
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-md border bg-card p-3">
-            <p className="text-[11px] text-muted-foreground">Sequence gaps</p>
+            <p className="text-xs text-muted-foreground">Sequence gaps</p>
             <p className="mt-1 text-lg font-semibold tabular-nums">{trace.gaps.length}</p>
           </div>
           <div className="rounded-md border bg-card p-3">
-            <p className="text-[11px] text-muted-foreground">Integrity issues</p>
+            <p className="text-xs text-muted-foreground">Integrity issues</p>
             <p className="mt-1 text-lg font-semibold tabular-nums">{trace.issues.length}</p>
           </div>
         </div>

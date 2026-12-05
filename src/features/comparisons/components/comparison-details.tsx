@@ -177,7 +177,7 @@ export function ChangeGroup({
                           </TooltipTrigger>
                           <TooltipContent className="max-w-[min(90vw,28rem)]">
                             <p>{eventInfo.description}</p>
-                            <p className="mt-1 font-mono text-[11px] opacity-75">{change.value}</p>
+                            <p className="mt-1 font-mono text-xs opacity-75">{change.value}</p>
                           </TooltipContent>
                         </Tooltip>
                       </span>
@@ -215,7 +215,7 @@ export function ChangeGroup({
                           </TooltipTrigger>
                           <TooltipContent className="max-w-[min(90vw,28rem)]">
                             <p>{toolInfo.description}</p>
-                            <p className="mt-1 font-mono text-[11px] opacity-75">{change.value}</p>
+                            <p className="mt-1 font-mono text-xs opacity-75">{change.value}</p>
                           </TooltipContent>
                         </Tooltip>
                       </div>
@@ -351,7 +351,7 @@ function EvidenceColumn({
                 </TooltipTrigger>
                 <TooltipContent className="max-w-[min(90vw,28rem)]">
                   <p>{TOOL_PRESENTATION[tool as keyof typeof TOOL_PRESENTATION].description}</p>
-                  <p className="mt-1 font-mono text-[11px] opacity-75">{tool}</p>
+                  <p className="mt-1 font-mono text-xs opacity-75">{tool}</p>
                 </TooltipContent>
               </Tooltip>
             ))}

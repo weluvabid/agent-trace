@@ -1,0 +1,210 @@
+'use client';
+
+import type { Dispatch, SetStateAction } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from '@/components/ui/field';
+import { Slider } from '@/components/ui/slider';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import type { SimulationDraft } from '@/features/executions/config/simulation-presets';
+
+interface SimulationSettingsDialogProps {
+  readonly open: boolean;
+  readonly draft: SimulationDraft;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly onDraftChange: Dispatch<SetStateAction<SimulationDraft>>;
+  readonly onApply: () => void;
+}
+
+export function SimulationSettingsDialog({
+  open,
+  draft,
+  onOpenChange,
+  onDraftChange,
+  onApply,
+}: SimulationSettingsDialogProps) {
+  const setDraft = onDraftChange;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[92dvh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="shrink-0 border-b px-6 py-5 sm:px-7">
+          <DialogTitle>Simulation settings</DialogTitle>
+          <DialogDescription>
+            Customise the selected behaviour profile before generating executions.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex min-h-0 flex-1 flex-col"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onApply();
+          }}
+        >
+          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-5 sm:p-6">
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="agent-task">Agent task</FieldLabel>
+                <Input
+                  id="agent-task"
+                  value={draft.inputText}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, inputText: event.target.value }))
+                  }
+                  maxLength={12000}
+                  placeholder="Describe the task for the simulated agent"
+                />
+                <FieldDescription>
+                  Describe the objective the simulated agent should complete.
+                </FieldDescription>
+              </Field>
+              <FieldSet>
+                <FieldLegend>Execution parameters</FieldLegend>
+                <FieldGroup className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
+                  <Field>
+                    <div className="flex justify-between gap-3">
+                      <FieldLabel htmlFor="execution-count">Executions</FieldLabel>
+                      <output className="font-mono text-xs tabular-nums">
+                        {draft.executionCount}
+                      </output>
+                    </div>
+                    <Slider
+                      id="execution-count"
+                      aria-label="Executions"
+                      min={1}
+                      max={100}
+                      step={1}
+                      value={[draft.executionCount]}
+                      onValueChange={([value]) =>
+                        setDraft((current) => ({
+                          ...current,
+                          executionCount: value ?? current.executionCount,
+                        }))
+                      }
+                    />
+                  </Field>
+                  <Field>
+                    <div className="flex justify-between gap-3">
+                      <FieldLabel htmlFor="tool-failure-probability">
+                        Tool failure probability
+                      </FieldLabel>
+                      <output className="font-mono text-xs tabular-nums">
+                        {draft.failureProbability}%
+                      </output>
+                    </div>
+                    <Slider
+                      id="tool-failure-probability"
+                      aria-label="Tool failure probability"
+                      min={0}
+                      max={50}
+                      step={1}
+                      value={[draft.failureProbability]}
+                      onValueChange={([value]) =>
+                        setDraft((current) => ({
+                          ...current,
+                          failureProbability: value ?? current.failureProbability,
+                        }))
+                      }
+                    />
+                  </Field>
+                  <Field>
+                    <div className="flex justify-between gap-3">
+                      <FieldLabel htmlFor="approval-probability">Approval probability</FieldLabel>
+                      <output className="font-mono text-xs tabular-nums">
+                        {draft.approvalProbability}%
+                      </output>
+                    </div>
+                    <Slider
+                      id="approval-probability"
+                      aria-label="Approval probability"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={[draft.approvalProbability]}
+                      onValueChange={([value]) =>
+                        setDraft((current) => ({
+                          ...current,
+                          approvalProbability: value ?? current.approvalProbability,
+                        }))
+                      }
+                    />
+                  </Field>
+                  <Field>
+                    <div className="flex justify-between gap-3">
+                      <FieldLabel htmlFor="maximum-retries">Maximum retries</FieldLabel>
+                      <output className="font-mono text-xs tabular-nums">{draft.maxRetries}</output>
+                    </div>
+                    <Slider
+                      id="maximum-retries"
+                      aria-label="Maximum retries"
+                      min={0}
+                      max={5}
+                      step={1}
+                      value={[draft.maxRetries]}
+                      onValueChange={([value]) =>
+                        setDraft((current) => ({
+                          ...current,
+                          maxRetries: value ?? current.maxRetries,
+                        }))
+                      }
+                    />
+                  </Field>
+                </FieldGroup>
+              </FieldSet>
+              <Field className="max-w-sm">
+                <FieldLabel htmlFor="simulation-seed">Reproducibility seed</FieldLabel>
+                <Input
+                  id="simulation-seed"
+                  className="font-mono"
+                  type="number"
+                  min="0"
+                  max="4294967295"
+                  step="1"
+                  value={draft.seed}
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      seed: Math.min(4294967295, Math.max(0, Number(event.target.value) || 0)),
+                    }))
+                  }
+                />
+                <FieldDescription>
+                  Use the same seed and configuration to reproduce the same logical run sequence.
+                </FieldDescription>
+              </Field>
+            </FieldGroup>
+            <FieldDescription>
+              <span className="font-medium text-foreground">How these controls work:</span> Tool
+              failure probability is sampled for each tool attempt; approval probability is sampled
+              once per execution. Small batches will not necessarily match the exact percentages.
+              Maximum retries counts additional attempts after a failed tool call. Reusing the same
+              seed and configuration reproduces the same logical run sequence.
+            </FieldDescription>
+          </div>
+          <DialogFooter className="shrink-0 border-t px-5 py-4 sm:px-6">
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!draft.inputText.trim()}>
+              Apply settings
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

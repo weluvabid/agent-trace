@@ -1,0 +1,72 @@
+'use client';
+
+import { useState } from 'react';
+import {
+  simulationPresets,
+  type SelectedPreset,
+  type SimulationDraft,
+} from '@/features/executions/config/simulation-presets';
+
+const INITIAL_DRAFT: SimulationDraft = {
+  executionCount: 5,
+  inputText: 'Research the refund policy and summarise the relevant evidence.',
+  seed: 48291,
+  failureProbability: 8,
+  approvalProbability: 10,
+  maxRetries: 2,
+};
+
+export function useSimulationConfiguration() {
+  const [draft, setDraft] = useState<SimulationDraft>(INITIAL_DRAFT);
+  const [configuration, setConfiguration] = useState<SimulationDraft>(INITIAL_DRAFT);
+  const [selectedPreset, setSelectedPreset] = useState<SelectedPreset>('custom');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const applyPreset = (preset: SelectedPreset): void => {
+    setSelectedPreset(preset);
+
+    if (preset === 'custom') return;
+
+    const selected = simulationPresets.find((item) => item.id === preset);
+
+    if (!selected) return;
+
+    setConfiguration((current) => ({
+      ...current,
+      failureProbability: selected.failureProbability,
+      approvalProbability: selected.approvalProbability,
+      maxRetries: selected.maxRetries,
+    }));
+  };
+
+  const openSettings = (): void => {
+    setDraft(configuration);
+    setSettingsOpen(true);
+  };
+
+  const applySettings = (): void => {
+    setConfiguration(draft);
+
+    const matchingPreset = simulationPresets.find(
+      (preset) =>
+        preset.failureProbability === draft.failureProbability &&
+        preset.approvalProbability === draft.approvalProbability &&
+        preset.maxRetries === draft.maxRetries,
+    );
+
+    setSelectedPreset(matchingPreset?.id ?? 'custom');
+    setSettingsOpen(false);
+  };
+
+  return {
+    configuration,
+    draft,
+    setDraft,
+    selectedPreset,
+    settingsOpen,
+    setSettingsOpen,
+    applyPreset,
+    openSettings,
+    applySettings,
+  };
+}

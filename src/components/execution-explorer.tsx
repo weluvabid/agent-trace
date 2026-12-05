@@ -1,43 +1,16 @@
 'use client';
 
-import { useState } from 'react';
-import { Play, Settings2 } from 'lucide-react';
+import { useMemo } from 'react';
+import { Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from '@/components/ui/field';
-import { Slider } from '@/components/ui/slider';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { analysePopulation, wilsonInterval } from '@/runtime/statistics';
-import { useSimulationRuntime } from '@/hooks/use-simulation-runtime';
 import { ExecutionGrid } from '@/components/execution-grid';
-import {
-  simulationPresets,
-  type SelectedPreset,
-  type SimulationDraft,
-} from '@/features/executions/config/simulation-presets';
+import { ExecutionStatistics } from '@/features/executions/components/execution-statistics';
+import { SimulationPresetControl } from '@/features/executions/components/simulation-preset-control';
+import { SimulationSettingsDialog } from '@/features/executions/components/simulation-settings-dialog';
+import { useSimulationConfiguration } from '@/features/executions/hooks/use-simulation-configuration';
+import { useSimulationRuntime } from '@/hooks/use-simulation-runtime';
+import { analysePopulation, wilsonInterval } from '@/runtime/statistics';
 
 export function ExecutionExplorer() {
   const {
@@ -50,85 +23,33 @@ export function ExecutionExplorer() {
     startSimulation,
     cancelSimulation,
   } = useSimulationRuntime();
-  const [executionCount, setExecutionCount] = useState(5);
-  const [inputText, setInputText] = useState(
-    'Research the refund policy and summarise the relevant evidence.',
+  const {
+    configuration,
+    draft,
+    setDraft,
+    selectedPreset,
+    settingsOpen,
+    setSettingsOpen,
+    applyPreset,
+    openSettings,
+    applySettings,
+  } = useSimulationConfiguration();
+
+  const statistics = useMemo(() => analysePopulation(records), [records]);
+  const completionInterval = useMemo(
+    () => wilsonInterval(statistics.completed, statistics.sampleSize),
+    [statistics.completed, statistics.sampleSize],
   );
-  const [seed, setSeed] = useState(48291);
-  const [failureProbability, setFailureProbability] = useState(8);
-  const [approvalProbability, setApprovalProbability] = useState(10);
-  const [maxRetries, setMaxRetries] = useState(2);
-  const [selectedPreset, setSelectedPreset] = useState<SelectedPreset>('custom');
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [draft, setDraft] = useState<SimulationDraft>({
-    executionCount: 5,
-    inputText: 'Research the refund policy and summarise the relevant evidence.',
-    seed: 48291,
-    failureProbability: 8,
-    approvalProbability: 10,
-    maxRetries: 2,
-  });
-
-  const applyPreset = (preset: SelectedPreset): void => {
-    setSelectedPreset(preset);
-
-    if (preset === 'custom') return;
-
-    const selected = simulationPresets.find((item) => item.id === preset);
-
-    if (!selected) return;
-
-    setFailureProbability(selected.failureProbability);
-    setApprovalProbability(selected.approvalProbability);
-    setMaxRetries(selected.maxRetries);
-  };
-
-  const openSettings = (): void => {
-    setDraft({
-      executionCount,
-      inputText,
-      seed,
-      failureProbability,
-      approvalProbability,
-      maxRetries,
-    });
-    setSettingsOpen(true);
-  };
-
-  const applySettings = (): void => {
-    setExecutionCount(draft.executionCount);
-    setInputText(draft.inputText);
-    setSeed(draft.seed);
-    setFailureProbability(draft.failureProbability);
-    setApprovalProbability(draft.approvalProbability);
-    setMaxRetries(draft.maxRetries);
-
-    const matchingPreset = simulationPresets.find(
-      (preset) =>
-        preset.failureProbability === draft.failureProbability &&
-        preset.approvalProbability === draft.approvalProbability &&
-        preset.maxRetries === draft.maxRetries,
-    );
-
-    setSelectedPreset(matchingPreset?.id ?? 'custom');
-    setSettingsOpen(false);
-  };
 
   const runSimulation = (): void => {
-    startSimulation(executionCount, {
-      inputText,
-      seed,
-      failureProbability,
-      approvalProbability,
-      maxRetries,
+    startSimulation(configuration.executionCount, {
+      inputText: configuration.inputText,
+      seed: configuration.seed,
+      failureProbability: configuration.failureProbability,
+      approvalProbability: configuration.approvalProbability,
+      maxRetries: configuration.maxRetries,
     });
   };
-
-  const statistics = analysePopulation(records);
-  const [completionLower, completionUpper] = wilsonInterval(
-    statistics.completed,
-    statistics.sampleSize,
-  );
 
   return (
     <div className="min-h-screen bg-background">
@@ -164,255 +85,30 @@ export function ExecutionExplorer() {
                   Cancel current
                 </Button>
               ) : null}
-              <Button onClick={runSimulation} disabled={busy || !hydrated || !inputText.trim()}>
-                <Play className="mr-2 size-4" /> Run {executionCount} runs
-              </Button>
-            </div>
-          </section>
-
-          <section className="flex flex-col gap-3 rounded-lg border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0 flex-1 space-y-1">
-              <FieldLabel htmlFor="simulation-preset">Behaviour preset</FieldLabel>
-              <Select
-                disabled={busy}
-                value={selectedPreset}
-                onValueChange={(value) => applyPreset(value as SelectedPreset)}
-              >
-                <SelectTrigger id="simulation-preset" className="w-full sm:max-w-xs">
-                  <SelectValue placeholder="Choose a behaviour preset" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="custom">Custom configuration</SelectItem>
-                  {simulationPresets.map((preset) => (
-                    <SelectItem key={preset.id} value={preset.id}>
-                      {preset.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                {selectedPreset === 'custom'
-                  ? 'Custom parameters. Open settings to review or adjust the execution.'
-                  : simulationPresets.find((preset) => preset.id === selectedPreset)?.description}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
               <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label="Simulation settings"
-                title="Simulation settings"
-                onClick={openSettings}
-                disabled={busy}
+                onClick={runSimulation}
+                disabled={busy || !hydrated || !configuration.inputText.trim()}
               >
-                <Settings2 className="size-4" />
+                <Play className="mr-2 size-4" /> Run {configuration.executionCount} runs
               </Button>
             </div>
           </section>
 
-          <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-            <DialogContent className="flex max-h-[92dvh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
-              <DialogHeader className="shrink-0 border-b px-6 py-5 sm:px-7">
-                <DialogTitle>Simulation settings</DialogTitle>
-                <DialogDescription>
-                  Customise the selected behaviour profile before generating executions.
-                </DialogDescription>
-              </DialogHeader>
-              <form
-                className="flex min-h-0 flex-1 flex-col"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  applySettings();
-                }}
-              >
-                <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-5 sm:p-6">
-                  <FieldGroup>
-                    <Field>
-                      <FieldLabel htmlFor="agent-task">Agent task</FieldLabel>
-                      <Input
-                        id="agent-task"
-                        value={draft.inputText}
-                        onChange={(event) =>
-                          setDraft((current) => ({ ...current, inputText: event.target.value }))
-                        }
-                        maxLength={12000}
-                        placeholder="Describe the task for the simulated agent"
-                      />
-                      <FieldDescription>
-                        Describe the objective the simulated agent should complete.
-                      </FieldDescription>
-                    </Field>
-                    <FieldSet>
-                      <FieldLegend>Execution parameters</FieldLegend>
-                      <FieldGroup className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
-                        <Field>
-                          <div className="flex justify-between gap-3">
-                            <FieldLabel htmlFor="execution-count">Executions</FieldLabel>
-                            <output className="font-mono text-xs tabular-nums">
-                              {draft.executionCount}
-                            </output>
-                          </div>
-                          <Slider
-                            id="execution-count"
-                            aria-label="Executions"
-                            min={1}
-                            max={100}
-                            step={1}
-                            value={[draft.executionCount]}
-                            onValueChange={([value]) =>
-                              setDraft((current) => ({
-                                ...current,
-                                executionCount: value ?? current.executionCount,
-                              }))
-                            }
-                          />
-                        </Field>
-                        <Field>
-                          <div className="flex justify-between gap-3">
-                            <FieldLabel htmlFor="tool-failure-probability">
-                              Tool failure probability
-                            </FieldLabel>
-                            <output className="font-mono text-xs tabular-nums">
-                              {draft.failureProbability}%
-                            </output>
-                          </div>
-                          <Slider
-                            id="tool-failure-probability"
-                            aria-label="Tool failure probability"
-                            min={0}
-                            max={50}
-                            step={1}
-                            value={[draft.failureProbability]}
-                            onValueChange={([value]) =>
-                              setDraft((current) => ({
-                                ...current,
-                                failureProbability: value ?? current.failureProbability,
-                              }))
-                            }
-                          />
-                        </Field>
-                        <Field>
-                          <div className="flex justify-between gap-3">
-                            <FieldLabel htmlFor="approval-probability">
-                              Approval probability
-                            </FieldLabel>
-                            <output className="font-mono text-xs tabular-nums">
-                              {draft.approvalProbability}%
-                            </output>
-                          </div>
-                          <Slider
-                            id="approval-probability"
-                            aria-label="Approval probability"
-                            min={0}
-                            max={100}
-                            step={1}
-                            value={[draft.approvalProbability]}
-                            onValueChange={([value]) =>
-                              setDraft((current) => ({
-                                ...current,
-                                approvalProbability: value ?? current.approvalProbability,
-                              }))
-                            }
-                          />
-                        </Field>
-                        <Field>
-                          <div className="flex justify-between gap-3">
-                            <FieldLabel htmlFor="maximum-retries">Maximum retries</FieldLabel>
-                            <output className="font-mono text-xs tabular-nums">
-                              {draft.maxRetries}
-                            </output>
-                          </div>
-                          <Slider
-                            id="maximum-retries"
-                            aria-label="Maximum retries"
-                            min={0}
-                            max={5}
-                            step={1}
-                            value={[draft.maxRetries]}
-                            onValueChange={([value]) =>
-                              setDraft((current) => ({
-                                ...current,
-                                maxRetries: value ?? current.maxRetries,
-                              }))
-                            }
-                          />
-                        </Field>
-                      </FieldGroup>
-                    </FieldSet>
-                    <Field className="max-w-sm">
-                      <FieldLabel htmlFor="simulation-seed">Reproducibility seed</FieldLabel>
-                      <Input
-                        id="simulation-seed"
-                        className="font-mono"
-                        type="number"
-                        min="0"
-                        max="4294967295"
-                        step="1"
-                        value={draft.seed}
-                        onChange={(event) =>
-                          setDraft((current) => ({
-                            ...current,
-                            seed: Math.min(
-                              4294967295,
-                              Math.max(0, Number(event.target.value) || 0),
-                            ),
-                          }))
-                        }
-                      />
-                      <FieldDescription>
-                        Use the same seed and configuration to reproduce the same logical run
-                        sequence.
-                      </FieldDescription>
-                    </Field>
-                  </FieldGroup>
-                  <FieldDescription>
-                    <span className="font-medium text-foreground">How these controls work:</span>{' '}
-                    Tool failure probability is sampled for each tool attempt; approval probability
-                    is sampled once per execution. Small batches will not necessarily match the
-                    exact percentages. Maximum retries counts additional attempts after a failed
-                    tool call. Reusing the same seed and configuration reproduces the same logical
-                    run sequence.
-                  </FieldDescription>
-                </div>
-                <DialogFooter className="shrink-0 border-t px-5 py-4 sm:px-6">
-                  <Button type="button" variant="outline" onClick={() => setSettingsOpen(false)}>
-                    Cancel
-                  </Button>
-                  <Button type="submit" disabled={!draft.inputText.trim()}>
-                    Apply settings
-                  </Button>
-                </DialogFooter>
-              </form>
-            </DialogContent>
-          </Dialog>
+          <SimulationPresetControl
+            selectedPreset={selectedPreset}
+            disabled={busy}
+            onSelect={applyPreset}
+            onOpenSettings={openSettings}
+          />
+          <SimulationSettingsDialog
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            draft={draft}
+            onDraftChange={setDraft}
+            onApply={applySettings}
+          />
 
-          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {[
-              ['Executions', String(statistics.sampleSize), 'Saved simulated attempts'],
-              [
-                'Completed',
-                `${statistics.completed}/${statistics.sampleSize}`,
-                'Reached a completed state',
-              ],
-              ['Failed', String(statistics.failed), 'Ended before producing a result'],
-              [
-                'Median duration',
-                statistics.medianDurationMs
-                  ? `${(statistics.medianDurationMs / 1000).toFixed(2)}s`
-                  : '—',
-                'Completed, failed or cancelled runs',
-              ],
-            ].map(([label, value, detail]) => (
-              <Card key={label} className="py-4">
-                <CardContent>
-                  <p className="text-xs text-muted-foreground">{label}</p>
-                  <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
-                </CardContent>
-              </Card>
-            ))}
-          </section>
+          <ExecutionStatistics statistics={statistics} />
 
           <section className="space-y-3">
             <div>
@@ -458,8 +154,9 @@ export function ExecutionExplorer() {
             <span>Local simulation · Seeded, reproducible behaviour · Not live LLM inference</span>
             <span>
               Completion {(statistics.completionRate * 100).toFixed(1)}% · 95% Wilson CI{' '}
-              {(completionLower * 100).toFixed(0)}–{(completionUpper * 100).toFixed(0)}% · Mean{' '}
-              {statistics.meanDurationMs.toFixed(0)}ms · P95 {statistics.p95DurationMs.toFixed(0)}ms
+              {(completionInterval[0] * 100).toFixed(0)}–{(completionInterval[1] * 100).toFixed(0)}%
+              · Mean {statistics.meanDurationMs.toFixed(0)}ms · P95{' '}
+              {statistics.p95DurationMs.toFixed(0)}ms
             </span>
           </section>
         </div>

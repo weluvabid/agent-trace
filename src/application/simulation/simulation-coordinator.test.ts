@@ -221,4 +221,60 @@ describe('SimulationCoordinator', () => {
       executionId: 'execution-1',
     });
   });
+
+  it('marks the request failed and preserves a failure event after a checkpoint write fails', async () => {
+    const harness = createHarness();
+
+    harness.update.mockRejectedValueOnce(new Error('IndexedDB checkpoint failed.'));
+
+    await harness.coordinator.handle(startCommand());
+
+    const record = harness.records.get('execution-1');
+
+    expect(record?.execution.status).toBe('failed');
+    expect(record?.events.at(-1)).toMatchObject({
+      type: 'error',
+      payload: {
+        code: 'WORKER_EXECUTION_FAILED',
+        message: 'IndexedDB checkpoint failed.',
+      },
+    });
+    expect(harness.finishRequest).toHaveBeenCalledWith(
+      'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      'failed',
+      'IndexedDB checkpoint failed.',
+    );
+    expect(harness.messages).toContainEqual(
+      expect.objectContaining({
+        type: RUNTIME_INTENTS.commandError,
+        requestId: 'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      }),
+    );
+  });
+
+  it('finalizes a claimed request as failed when its configuration is invalid', async () => {
+    const harness = createHarness();
+    const invalidCommand = startCommand({
+      config: {
+        ...DEFAULT_SIMULATION_CONFIG,
+        executionCount: 0,
+      },
+    });
+
+    await harness.coordinator.handle(invalidCommand);
+
+    expect(harness.simulate).not.toHaveBeenCalled();
+    expect(harness.insert).not.toHaveBeenCalled();
+    expect(harness.finishRequest).toHaveBeenCalledWith(
+      'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      'failed',
+      'Execution count must be between 1 and 1,000.',
+    );
+    expect(harness.messages).toContainEqual(
+      expect.objectContaining({
+        type: RUNTIME_INTENTS.commandError,
+        requestId: 'a1b2c3d4-e5f6-4789-a012-123456789abc',
+      }),
+    );
+  });
 });

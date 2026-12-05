@@ -1,0 +1,289 @@
+import 'fake-indexeddb/auto';
+
+import { describe, expect, it } from 'vitest';
+import type { TraceEvent } from '../domain/model';
+import type { SimulationRecord } from '../runtime/contracts';
+import {
+  claimSimulationRequest,
+  failRunningExecutionAfterWorkerCrash,
+  getSimulationRecord,
+  recoverStaleExecutions,
+  saveSimulationRecord,
+  updateSimulationRecord,
+} from './database';
+import { getWorkspaceDatabase } from './database-config';
+
+function createRecord(id: string, overrides: Partial<SimulationRecord> = {}): SimulationRecord {
+  return {
+    execution: {
+      id,
+      agentVersionId: 'agent-v1',
+      status: 'running',
+      startedAt: '2026-12-05T00:00:00.000Z',
+      isSimulated: true,
+    },
+    events: [],
+    seed: 42,
+    algorithmVersion: '1.0.0',
+    configHash: 'config-hash',
+    ...overrides,
+  };
+}
+
+function createEvent(executionId: string, id: string, sequence: number): TraceEvent {
+  return {
+    id,
+    executionId,
+    sequence,
+    timestamp: '2026-12-05T00:00:01.000Z',
+    type: 'output',
+    payload: { text: 'checkpoint' },
+  };
+}
+
+describe('IndexedDB execution persistence', () => {
+  it('opens the shared schema with the required stores and trace indexes', async () => {
+    const database = await getWorkspaceDatabase();
+
+    expect(database.version).toBe(3);
+    expect(Array.from(database.objectStoreNames)).toEqual(
+      expect.arrayContaining([
+        'executions',
+        'traceEvents',
+        'agents',
+        'agentVersions',
+        'simulationConfigs',
+        'evaluationSuites',
+        'evaluationResults',
+        'simulationCheckpoints',
+        'simulationRequests',
+      ]),
+    );
+
+    const transaction = database.transaction('traceEvents', 'readonly');
+    const indexes = transaction.store.indexNames;
+
+    expect(indexes.contains('executionId')).toBe(true);
+    expect(indexes.contains('eventId')).toBe(true);
+
+    await transaction.done;
+  });
+
+  it('claims a request exactly once when concurrent callers race', async () => {
+    const requestId = 'request-concurrent-claim';
+    const [first, second] = await Promise.all([
+      claimSimulationRequest(requestId),
+      claimSimulationRequest(requestId),
+    ]);
+
+    expect([first.claimed, second.claimed].filter(Boolean)).toHaveLength(1);
+    expect([first.claimed, second.claimed].filter((claimed) => !claimed)).toHaveLength(1);
+
+    const existing = first.existing ?? second.existing;
+
+    expect(existing).toMatchObject({
+      id: requestId,
+      status: 'running',
+      executionIds: [],
+    });
+  });
+
+  it('commits execution, trace events and request ownership atomically', async () => {
+    const requestId = 'request-atomic-save';
+    const record = createRecord('execution-atomic-save', {
+      workerLease: {
+        requestId,
+        heartbeatAt: '2026-12-05T00:01:30.000Z',
+      },
+      events: [
+        createEvent('execution-atomic-save', 'event-atomic-0', 0),
+        createEvent('execution-atomic-save', 'event-atomic-1', 1),
+      ],
+    });
+
+    await claimSimulationRequest(requestId);
+    await saveSimulationRecord(record, requestId);
+
+    const database = await getWorkspaceDatabase();
+    const transaction = database.transaction(
+      ['executions', 'traceEvents', 'simulationRequests'],
+      'readonly',
+    );
+    const [persisted, events, request] = await Promise.all([
+      transaction.objectStore('executions').get(record.execution.id),
+      transaction.objectStore('traceEvents').index('executionId').getAll(record.execution.id),
+      transaction.objectStore('simulationRequests').get(requestId),
+    ]);
+
+    await transaction.done;
+
+    expect(persisted).toEqual(record);
+    expect(events.map(({ event }) => event)).toEqual(record.events);
+    expect(request?.executionIds).toEqual([record.execution.id]);
+  });
+
+  it('rolls back every write when a trace event violates the unique event ID index', async () => {
+    const requestId = 'request-atomic-rollback';
+    const executionId = 'execution-atomic-rollback';
+    const sourceExecutionId = 'execution-event-id-owner';
+    const sourceRecord = createRecord(sourceExecutionId, {
+      execution: {
+        id: sourceExecutionId,
+        agentVersionId: 'agent-v1',
+        status: 'completed',
+        startedAt: '2026-12-05T00:00:00.000Z',
+        completedAt: '2026-12-05T00:00:01.000Z',
+        isSimulated: true,
+      },
+      events: [createEvent(sourceExecutionId, 'globally-unique-event-id', 0)],
+    });
+    const record = createRecord(executionId, {
+      events: [createEvent(executionId, 'globally-unique-event-id', 0)],
+    });
+
+    await saveSimulationRecord(sourceRecord);
+    await claimSimulationRequest(requestId);
+
+    await expect(saveSimulationRecord(record, requestId)).rejects.toThrow();
+
+    expect(await getSimulationRecord(executionId)).toBeUndefined();
+
+    const database = await getWorkspaceDatabase();
+    const transaction = database.transaction(['traceEvents', 'simulationRequests'], 'readonly');
+    const [events, request] = await Promise.all([
+      transaction.objectStore('traceEvents').index('executionId').getAll(executionId),
+      transaction.objectStore('simulationRequests').get(requestId),
+    ]);
+
+    await transaction.done;
+
+    expect(events).toHaveLength(0);
+    expect(request?.status).toBe('running');
+    expect(request?.executionIds).toEqual([]);
+  });
+
+  it('rejects invalid initial event sequences before persisting the record', async () => {
+    const executionId = 'execution-invalid-initial-trace';
+    const record = createRecord(executionId, {
+      events: [createEvent(executionId, 'event-invalid-sequence', 1)],
+    });
+
+    await expect(saveSimulationRecord(record)).rejects.toThrow(/contiguous sequence numbers/);
+    expect(await getSimulationRecord(executionId)).toBeUndefined();
+  });
+
+  it('enforces append-only events and terminal execution immutability', async () => {
+    const executionId = 'execution-append-only';
+    const initial = createRecord(executionId);
+
+    await saveSimulationRecord(initial);
+
+    const invalidAppend: SimulationRecord = {
+      ...initial,
+      events: [createEvent(executionId, 'event-invalid-sequence', 1)],
+    };
+
+    await expect(updateSimulationRecord(invalidAppend)).rejects.toThrow(
+      /contiguous sequence numbers/,
+    );
+    expect(await getSimulationRecord(executionId)).toEqual(initial);
+
+    const completed: SimulationRecord = {
+      ...initial,
+      execution: {
+        ...initial.execution,
+        status: 'completed',
+        completedAt: '2026-12-05T00:00:02.000Z',
+      },
+    };
+
+    await updateSimulationRecord(completed);
+
+    await expect(
+      updateSimulationRecord({
+        ...completed,
+        execution: { ...completed.execution, completedAt: '2026-12-05T00:00:03.000Z' },
+      }),
+    ).rejects.toThrow(/terminal and immutable/);
+
+    expect(await getSimulationRecord(executionId)).toEqual(completed);
+  });
+
+  it('recovers stale worker leases and finalizes the associated request', async () => {
+    const requestId = 'request-stale-recovery';
+    const executionId = 'execution-stale-recovery';
+    const record = createRecord(executionId, {
+      workerLease: {
+        requestId,
+        heartbeatAt: '2026-12-05T00:00:00.000Z',
+      },
+    });
+
+    await claimSimulationRequest(requestId);
+    await saveSimulationRecord(record, requestId);
+
+    await expect(
+      recoverStaleExecutions(Date.parse('2026-12-05T00:02:00.000Z'), 60_000),
+    ).resolves.toBe(1);
+
+    const recovered = await getSimulationRecord(executionId);
+
+    expect(recovered?.execution.status).toBe('failed');
+    expect(recovered?.workerLease).toBeUndefined();
+    expect(recovered?.events[0]).toMatchObject({
+      type: 'error',
+      payload: { code: 'WORKER_INTERRUPTED' },
+    });
+
+    const database = await getWorkspaceDatabase();
+    const transaction = database.transaction('simulationRequests', 'readonly');
+    const request = await transaction.store.get(requestId);
+
+    await transaction.done;
+
+    expect(request?.status).toBe('failed');
+  });
+
+  it('finalizes a crashed execution and its request in one transaction', async () => {
+    const requestId = 'request-worker-crash';
+    const executionId = 'execution-worker-crash';
+    const record = createRecord(executionId, {
+      workerLease: {
+        requestId,
+        heartbeatAt: '2026-12-05T00:00:00.000Z',
+      },
+    });
+
+    await claimSimulationRequest(requestId);
+    await saveSimulationRecord(record, requestId);
+
+    await expect(
+      failRunningExecutionAfterWorkerCrash(
+        executionId,
+        'Worker terminated unexpectedly.',
+        Date.parse('2026-12-05T00:01:00.000Z'),
+      ),
+    ).resolves.toBe(true);
+
+    const recovered = await getSimulationRecord(executionId);
+
+    expect(recovered?.execution.status).toBe('failed');
+    expect(recovered?.workerLease).toBeUndefined();
+    expect(recovered?.events).toHaveLength(1);
+    expect(recovered?.events[0]).toMatchObject({
+      type: 'error',
+      payload: { code: 'WORKER_EXECUTION_FAILED' },
+    });
+
+    const database = await getWorkspaceDatabase();
+    const transaction = database.transaction('simulationRequests', 'readonly');
+    const request = await transaction.store.get(requestId);
+
+    await transaction.done;
+
+    expect(request).toMatchObject({
+      status: 'failed',
+      executionIds: [executionId],
+    });
+  });
+});

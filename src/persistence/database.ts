@@ -126,6 +126,10 @@ export async function saveSimulationRecord(
   record: SimulationRecord,
   requestId?: string,
 ): Promise<void> {
+  const eventInvariantError = validateAppendOnlyEvents(record.execution.id, [], record.events);
+
+  if (eventInvariantError) throw eventInvariantError;
+
   const database = await getWorkspaceDatabase();
   const stores: ExecutionTransactionStore[] = requestId
     ? [EXECUTIONS, TRACE_EVENTS, SIMULATION_REQUESTS]

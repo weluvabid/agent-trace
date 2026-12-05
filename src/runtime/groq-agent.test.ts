@@ -48,6 +48,7 @@ describe('Groq agent runtime', () => {
       signal: new AbortController().signal,
       fetcher,
       now: () => '2026-12-05T00:00:00.000Z',
+      requestApproval: async () => true,
       onEvent: async (event) => {
         events.push(event);
       },

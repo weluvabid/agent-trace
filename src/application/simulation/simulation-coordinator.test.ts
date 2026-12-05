@@ -166,6 +166,62 @@ describe('SimulationCoordinator', () => {
     );
   });
 
+  it('continues the original Groq run after approval is resolved by another client', async () => {
+    const simulateGroq: NonNullable<SimulationCoordinatorDependencies['simulateGroq']> = async (
+      _input,
+      _config,
+      _executionId,
+      _signal,
+      _onEvent,
+      requestApproval,
+    ) => {
+      const approved = await requestApproval({
+        reason: 'Refund request',
+        requestedAction: 'Authorize the refund',
+      });
+
+      expect(approved).toBe(true);
+
+      return {
+        model: 'test-model',
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+        toolCalls: 1,
+        steps: 2,
+      };
+    };
+    const harness = createHarness({ simulateGroq });
+    const run = harness.coordinator.handle(startCommand({ provider: 'groq' }));
+
+    // Wait until the approval callback has been registered by the running worker.
+    const recordWaiter = async (): Promise<void> => {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const record = harness.records.get('execution-1');
+
+        if (record?.execution.status === 'waiting_approval') return;
+
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+
+      throw new Error('Groq execution did not reach waiting_approval.');
+    };
+
+    await recordWaiter();
+
+    await harness.coordinator.handle({
+      type: RUNTIME_INTENTS.approvalResolve,
+      requestId: 'c1b2c3d4-e5f6-4789-a012-123456789abc',
+      executionId: 'execution-1',
+      approved: true,
+    });
+    await run;
+
+    expect(harness.records.get('execution-1')?.execution.status).toBe('completed');
+    expect(harness.records.get('execution-1')?.events.at(-1)).toMatchObject({
+      type: 'approval_resolved',
+      payload: { approved: true, decision: 'approved' },
+    });
+  });
+
   it('aborts an in-flight Groq request and persists a cancelled execution', async () => {
     const simulateGroq: NonNullable<SimulationCoordinatorDependencies['simulateGroq']> = async (
       _input,

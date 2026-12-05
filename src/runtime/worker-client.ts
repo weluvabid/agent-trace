@@ -8,48 +8,29 @@ import {
 
 export type RuntimeMessageHandler = (message: RuntimeMessage) => void;
 
-export class SimulationWorkerClient {
-  private readonly worker: Worker;
-  private readonly listeners = new Set<RuntimeMessageHandler>();
-  private disposed = false;
-  private readonly activeExecutionIds = new Set<string>();
-  private readonly activeRequestIds = new Set<string>();
+const clients = new Set<SimulationWorkerClient>();
+const activeExecutionIds = new Set<string>();
+const activeRequestIds = new Set<string>();
+let sharedWorker: Worker | null = null;
+let crashFinalization: Promise<void> | null = null;
 
-  constructor() {
-    this.worker = new Worker(new URL('../workers/simulation.worker.ts', import.meta.url), {
-      type: 'module',
-      name: 'agenttrace-simulation',
-    });
-    this.worker.addEventListener('message', this.handleMessage);
-    this.worker.addEventListener('error', this.handleError);
+function notifyClients(message: RuntimeMessage): void {
+  for (const client of clients) client.notify(message);
+}
+
+function trackExecution(record: SimulationRecord): void {
+  if (record.execution.status === 'running') {
+    activeExecutionIds.add(record.execution.id);
+  } else {
+    activeExecutionIds.delete(record.execution.id);
   }
+}
 
-  private readonly handleMessage = (event: MessageEvent<RuntimeMessage>): void => {
-    if (event.data.type === RUNTIME_INTENTS.executionUpdated) {
-      this.trackExecution(event.data.record);
-    } else if (
-      (event.data.type === RUNTIME_INTENTS.commandAccepted ||
-        event.data.type === RUNTIME_INTENTS.commandError) &&
-      this.activeRequestIds.has(event.data.requestId)
-    ) {
-      this.activeRequestIds.delete(event.data.requestId);
-    }
+async function finalizeWorkerCrash(message: string): Promise<void> {
+  if (crashFinalization) return crashFinalization;
 
-    for (const listener of this.listeners) {
-      listener(event.data);
-    }
-  };
-
-  private trackExecution(record: SimulationRecord): void {
-    if (record.execution.status === 'running') {
-      this.activeExecutionIds.add(record.execution.id);
-    } else {
-      this.activeExecutionIds.delete(record.execution.id);
-    }
-  }
-
-  private async finalizeWorkerCrash(message: string): Promise<void> {
-    const executionIds = [...this.activeExecutionIds];
+  crashFinalization = (async () => {
+    const executionIds = [...activeExecutionIds];
     let hasUnfinalizedRunningExecution = false;
 
     await Promise.all(
@@ -65,14 +46,11 @@ export class SimulationWorkerClient {
           }
 
           if (changed && record) {
-            this.trackExecution(record);
-            const update: RuntimeMessage = { type: RUNTIME_INTENTS.executionUpdated, record };
-
-            for (const listener of this.listeners) listener(update);
+            trackExecution(record);
+            notifyClients({ type: RUNTIME_INTENTS.executionUpdated, record });
           }
         } catch {
           hasUnfinalizedRunningExecution = true;
-          // Lease-based recovery remains the fallback if the main thread cannot persist.
         }
       }),
     );
@@ -80,32 +58,80 @@ export class SimulationWorkerClient {
     if (hasUnfinalizedRunningExecution) return;
 
     await Promise.all(
-      [...this.activeRequestIds].map(async (requestId) => {
+      [...activeRequestIds].map(async (requestId) => {
         try {
           await finishSimulationRequest(requestId, 'failed', message);
         } catch {
-          // A missing request claim or unavailable database is already surfaced by the worker.
+          // The durable execution record remains the source of truth.
         } finally {
-          this.activeRequestIds.delete(requestId);
+          activeRequestIds.delete(requestId);
         }
       }),
     );
-  }
+  })().finally(() => {
+    crashFinalization = null;
+  });
 
-  private readonly handleError = (event: ErrorEvent): void => {
-    const message: RuntimeMessage = {
-      type: RUNTIME_INTENTS.runtimeError,
-      message: event.message || 'Simulation worker failed unexpectedly.',
-    };
+  return crashFinalization;
+}
 
-    for (const listener of this.listeners) {
-      listener(message);
+function createWorker(): Worker {
+  const worker = new Worker(new URL('../workers/simulation.worker.ts', import.meta.url), {
+    type: 'module',
+    name: 'agenttrace-simulation',
+  });
+
+  worker.addEventListener('message', (event: MessageEvent<RuntimeMessage>) => {
+    const message = event.data;
+
+    if (message.type === RUNTIME_INTENTS.executionUpdated) {
+      trackExecution(message.record);
+    } else if (
+      (message.type === RUNTIME_INTENTS.commandAccepted ||
+        message.type === RUNTIME_INTENTS.commandError) &&
+      activeRequestIds.has(message.requestId)
+    ) {
+      activeRequestIds.delete(message.requestId);
     }
 
-    void this.finalizeWorkerCrash(message.message).catch(() => {
-      // Lease-based recovery remains the fallback if finalisation itself fails.
+    notifyClients(message);
+  });
+
+  worker.addEventListener('error', (event: ErrorEvent) => {
+    const message = event.message || 'Simulation worker failed unexpectedly.';
+
+    notifyClients({ type: RUNTIME_INTENTS.runtimeError, message });
+
+    if (sharedWorker === worker) sharedWorker = null;
+
+    void finalizeWorkerCrash(message).catch(() => {
+      // Lease-based recovery remains the fallback if finalisation cannot complete.
     });
-  };
+  });
+
+  return worker;
+}
+
+function getWorker(): Worker {
+  sharedWorker ??= createWorker();
+
+  return sharedWorker;
+}
+
+export class SimulationWorkerClient {
+  private readonly listeners = new Set<RuntimeMessageHandler>();
+  private disposed = false;
+
+  constructor() {
+    clients.add(this);
+    void getWorker();
+  }
+
+  notify(message: RuntimeMessage): void {
+    if (this.disposed) return;
+
+    for (const listener of this.listeners) listener(message);
+  }
 
   subscribe(listener: RuntimeMessageHandler): () => void {
     if (this.disposed) {
@@ -123,26 +149,19 @@ export class SimulationWorkerClient {
     }
 
     if (command.type === RUNTIME_INTENTS.simulationStart) {
-      this.activeRequestIds.add(command.requestId);
+      activeRequestIds.add(command.requestId);
     }
 
-    this.worker.postMessage(command);
+    getWorker().postMessage(command);
   }
 
   dispose(): void {
-    if (this.disposed) {
-      return;
-    }
+    if (this.disposed) return;
 
     this.disposed = true;
-    this.worker.removeEventListener('message', this.handleMessage);
-    this.worker.removeEventListener('error', this.handleError);
-    this.worker.terminate();
-    void this.finalizeWorkerCrash(
-      'Simulation worker was stopped before the request completed.',
-    ).catch(() => {
-      // Lease-based recovery remains the fallback if finalisation itself fails.
-    });
+    clients.delete(this);
     this.listeners.clear();
+    // The worker is shared by the workspace and execution inspector. Disposing
+    // a view must not terminate an in-flight agent or discard its approval waiter.
   }
 }

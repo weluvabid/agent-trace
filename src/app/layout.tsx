@@ -17,8 +17,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
-      <body className="min-h-screen antialiased">
+    <html lang="en" className="dark h-full overflow-hidden">
+      <body className="h-full overflow-y-auto antialiased">
         <WorkspaceShell>{children}</WorkspaceShell>
         <Toaster theme="dark" position="bottom-right" richColors closeButton />
       </body>

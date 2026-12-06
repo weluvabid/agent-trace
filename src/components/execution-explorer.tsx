@@ -54,7 +54,7 @@ export function ExecutionExplorer() {
               </p>
             </div>
             {busy && activeExecutionId ? (
-              <Button variant="outline" onClick={cancelSimulation} disabled={cancelPending}>
+              <Button variant="outline" onClick={() => cancelSimulation()} disabled={cancelPending}>
                 {cancelPending ? 'Stopping…' : 'Cancel current'}
               </Button>
             ) : null}

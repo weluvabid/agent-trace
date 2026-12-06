@@ -68,19 +68,22 @@ export function useSimulationRuntime() {
     });
   }, []);
 
-  const cancelSimulation = useCallback((): void => {
-    const executionId = activeExecutionRef.current;
-    const worker = workerRef.current;
+  const cancelSimulation = useCallback(
+    (targetExecutionId?: string): void => {
+      const executionId = targetExecutionId ?? activeExecutionRef.current;
+      const worker = workerRef.current;
 
-    if (!executionId || !worker || cancelPending) return;
+      if (!executionId || !worker || cancelPending) return;
 
-    setCancelPending(true);
-    worker.send({
-      type: RUNTIME_INTENTS.simulationCancel,
-      requestId: crypto.randomUUID(),
-      executionId,
-    });
-  }, [cancelPending]);
+      setCancelPending(true);
+      worker.send({
+        type: RUNTIME_INTENTS.simulationCancel,
+        requestId: crypto.randomUUID(),
+        executionId,
+      });
+    },
+    [cancelPending],
+  );
 
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {

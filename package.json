@@ -18,9 +18,13 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "pnpm test && pnpm lint && pnpm typecheck && pnpm format:check && pnpm build",
-    "precommit": "pnpm lint && pnpm typecheck && pnpm test",
-    "prepare": "sh scripts/install-hooks.sh"
+    "check": "pnpm test && pnpm lint && pnpm typecheck && pnpm format:check && pnpm build && pnpm test:e2e:run",
+    "precommit": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e",
+    "prepare": "sh scripts/install-hooks.sh",
+    "test:e2e": "pnpm build && pnpm test:e2e:run",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:report": "playwright show-report",
+    "test:e2e:run": "playwright test"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
@@ -87,7 +91,8 @@
     "tailwindcss": "^4.1.17",
     "typescript": "^5.9.3",
     "typescript-eslint": "8.74.0",
-    "vitest": "^4.0.8"
+    "vitest": "^4.0.8",
+    "@playwright/test": "^1.56.1"
   },
   "packageManager": "pnpm@10.24.0"
 }

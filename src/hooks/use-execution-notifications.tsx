@@ -11,6 +11,7 @@ import { canManuallyResumeExecution } from '@/domain/approval';
 type SimulationRuntime = ReturnType<typeof useSimulationRuntime>;
 
 export function useExecutionNotifications(runtime: SimulationRuntime): void {
+  const { activeExecutionId, cancelPending, cancelSimulation, records } = runtime;
   const notifiedExecutionRef = useRef<string | null>(null);
   const dismissedExecutionIdsRef = useRef(new Set<string>());
   const terminalNotifiedRef = useRef<string | null>(null);
@@ -18,12 +19,12 @@ export function useExecutionNotifications(runtime: SimulationRuntime): void {
   const approvalToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    const executionId = runtime.activeExecutionId;
+    const executionId = activeExecutionId;
     const trackedExecutionId = executionId ?? notifiedExecutionRef.current;
 
     if (!trackedExecutionId) return;
 
-    const record = runtime.records.find((item) => item.execution.id === trackedExecutionId);
+    const record = records.find((item) => item.execution.id === trackedExecutionId);
 
     if (!record) return;
 
@@ -85,8 +86,8 @@ export function useExecutionNotifications(runtime: SimulationRuntime): void {
                   type="button"
                   size="sm"
                   variant="destructive"
-                  disabled={runtime.cancelPending}
-                  onClick={runtime.cancelSimulation}
+                  disabled={cancelPending}
+                  onClick={() => cancelSimulation(trackedExecutionId)}
                 >
                   {waiting ? 'Cancel Task' : 'Cancel'}
                 </Button>
@@ -147,7 +148,7 @@ export function useExecutionNotifications(runtime: SimulationRuntime): void {
     }
 
     notifiedExecutionRef.current = null;
-  }, [runtime.activeExecutionId, runtime.cancelPending, runtime.cancelSimulation, runtime.records]);
+  }, [activeExecutionId, cancelPending, cancelSimulation, records]);
 
   useEffect(
     () => () => {

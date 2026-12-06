@@ -1,0 +1,483 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { Bot, Cpu, Search } from 'lucide-react';
+import { toast } from 'sonner';
+import type { ExecutionStatus } from '@/domain/model';
+import type { SimulationRecord } from '@/runtime/contracts';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { MultiSelect } from '@/components/ui/multi-select';
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationNext,
+  PaginationPrevious,
+} from '@/components/ui/pagination';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  DataGrid,
+  DataGridContainer,
+  dataGridFeatures,
+} from '@/components/reui/data-grid/data-grid';
+import { DataGridTable } from '@/components/reui/data-grid/data-grid-table';
+import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
+import { useTable, type PaginationState, type SortingState } from '@tanstack/react-table';
+import { createAgentExecutionColumns } from './agent-execution-columns';
+import { useAgentRegistry } from '../hooks/use-agent-registry';
+import { belongsToAgent, PAGE_SIZES } from '../model/agent-registry';
+
+export function AgentRegistryPage() {
+  const { agents, versions, records, evaluations, loading, error } = useAgentRegistry();
+  const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [search, setSearch] = useState('');
+  const [statuses, setStatuses] = useState<ExecutionStatus[]>([]);
+  const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(10);
+  const [pageIndex, setPageIndex] = useState(0);
+
+  useEffect(() => {
+    if (error) toast.error(error);
+  }, [error]);
+
+  const activeAgentId = selectedAgentId || agents[0]?.id || '';
+  const selectedAgent = agents.find((agent) => agent.id === activeAgentId);
+  const agentVersions = useMemo(
+    () =>
+      versions
+        .filter((version) => version.agentId === activeAgentId)
+        .slice()
+        .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)),
+    [versions, activeAgentId],
+  );
+  const agentExecutions = useMemo(
+    () =>
+      records
+        .filter((record) => belongsToAgent(record, activeAgentId))
+        .slice()
+        .sort(
+          (left, right) =>
+            Date.parse(right.execution.startedAt) - Date.parse(left.execution.startedAt),
+        ),
+    [records, activeAgentId],
+  );
+  const agentEvaluations = useMemo(() => {
+    const executionIds = new Set(agentExecutions.map((record) => record.execution.id));
+
+    return evaluations
+      .filter((result) => executionIds.has(result.executionId))
+      .slice()
+      .sort((left, right) => Date.parse(right.evaluatedAt) - Date.parse(left.evaluatedAt));
+  }, [agentExecutions, evaluations]);
+  const latestEvaluation = agentEvaluations[0];
+  const latestVersion = agentVersions[0];
+
+  const filteredExecutions = useMemo(() => {
+    const normalizedSearch = search.trim().toLowerCase();
+
+    return agentExecutions.filter((record) => {
+      const matchesSearch =
+        !normalizedSearch || record.execution.id.toLowerCase().includes(normalizedSearch);
+      const matchesStatus = statuses.length === 0 || statuses.includes(record.execution.status);
+
+      return matchesSearch && matchesStatus;
+    });
+  }, [agentExecutions, search, statuses]);
+  const pageCount = Math.max(1, Math.ceil(filteredExecutions.length / pageSize));
+  const safePageIndex = Math.min(pageIndex, pageCount - 1);
+  const firstRow = filteredExecutions.length === 0 ? 0 : safePageIndex * pageSize + 1;
+  const lastRow = Math.min((safePageIndex + 1) * pageSize, filteredExecutions.length);
+  const tablePagination: PaginationState = { pageIndex: safePageIndex, pageSize };
+  const [sorting, setSorting] = useState<SortingState>([{ id: 'startedAt', desc: true }]);
+  const executionColumns = useMemo(() => createAgentExecutionColumns(), []);
+  const executionTable = useTable({
+    features: dataGridFeatures,
+    columns: executionColumns,
+    data: filteredExecutions,
+    getRowId: (record: SimulationRecord) => record.execution.id,
+    pageCount,
+    state: { pagination: tablePagination, sorting },
+    onPaginationChange: (
+      updater: PaginationState | ((previous: PaginationState) => PaginationState),
+    ) => {
+      const next = typeof updater === 'function' ? updater(tablePagination) : updater;
+
+      setPageIndex(next.pageIndex);
+
+      if (next.pageSize !== pageSize) setPageSize(next.pageSize as (typeof PAGE_SIZES)[number]);
+    },
+    onSortingChange: setSorting,
+  });
+
+  function changeAgent(agentId: string): void {
+    setSelectedAgentId(agentId);
+    setSearch('');
+    setStatuses([]);
+    setPageIndex(0);
+    setSorting([{ id: 'startedAt', desc: true }]);
+  }
+
+  return (
+    <main className="mx-auto w-full max-w-screen-2xl space-y-6 p-4 sm:p-6 lg:p-8">
+      <header className="space-y-1">
+        <p className="text-xs uppercase tracking-widest text-muted-foreground">
+          Workspace / Agents
+        </p>
+        <h1 className="text-2xl font-semibold">Agent registry</h1>
+        <p className="text-sm text-muted-foreground">
+          Inspect agent versions, evaluation outcomes and execution history.
+        </p>
+      </header>
+
+      <section className="space-y-5">
+        <div className="max-w-xl space-y-2">
+          <label htmlFor="agent-selector" className="text-sm font-medium">
+            Select agent
+          </label>
+          <Select
+            value={activeAgentId}
+            onValueChange={changeAgent}
+            disabled={loading || agents.length === 0}
+          >
+            <SelectTrigger id="agent-selector" className="w-full">
+              <SelectValue placeholder={loading ? 'Loading agents…' : 'Choose an agent'} />
+            </SelectTrigger>
+            <SelectContent>
+              {agents.map((agent) => (
+                <SelectItem key={agent.id} value={agent.id}>
+                  <span className="flex items-center gap-2">
+                    {agent.id === 'agent_groq' ? (
+                      <Bot className="size-4" />
+                    ) : (
+                      <Cpu className="size-4" />
+                    )}
+                    {agent.name}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {loading ? (
+          <div className="space-y-4" aria-label="Loading agent registry">
+            <Skeleton className="h-48 w-full" />
+            <Skeleton className="h-72 w-full" />
+          </div>
+        ) : selectedAgent ? (
+          <>
+            <Card>
+              <CardHeader className="gap-2 sm:flex-row sm:items-start sm:justify-between">
+                <div className="space-y-1">
+                  <CardTitle className="flex items-center gap-2">
+                    {selectedAgent.id === 'agent_groq' ? (
+                      <Bot className="size-5" />
+                    ) : (
+                      <Cpu className="size-5" />
+                    )}
+                    {selectedAgent.name}
+                  </CardTitle>
+                  <CardDescription>{selectedAgent.description}</CardDescription>
+                </div>
+                <Badge variant="outline">
+                  {selectedAgent.id === 'agent_groq' ? 'Groq' : 'Local simulation'}
+                </Badge>
+              </CardHeader>
+              <CardContent className="space-y-5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border p-3">
+                    <p className="text-xs text-muted-foreground">Versions</p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums">
+                      {agentVersions.length || (agentExecutions.length ? 1 : 0)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border p-3">
+                    <p className="text-xs text-muted-foreground">Executions</p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums">
+                      {agentExecutions.length}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border p-3">
+                    <p className="text-xs text-muted-foreground">Evaluations</p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums">
+                      {agentEvaluations.length}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <section className="space-y-2">
+                    <h2 className="text-sm font-semibold">Latest evaluation</h2>
+                    <div className="rounded-lg border p-4">
+                      {latestEvaluation ? (
+                        <dl className="space-y-3 text-sm">
+                          <div className="flex items-center justify-between gap-6">
+                            <dt className="text-muted-foreground">Result</dt>
+                            <dd>
+                              <Badge variant={latestEvaluation.passed ? 'default' : 'destructive'}>
+                                {latestEvaluation.passed ? 'Passed' : 'Failed'}
+                              </Badge>
+                            </dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-6">
+                            <dt className="text-muted-foreground">Suite</dt>
+                            <dd className="text-right font-medium">{latestEvaluation.suiteId}</dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-6">
+                            <dt className="text-muted-foreground">Version</dt>
+                            <dd className="text-right font-medium">
+                              v{latestEvaluation.suiteVersion}
+                            </dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-6">
+                            <dt className="text-muted-foreground">Date</dt>
+                            <dd className="text-right tabular-nums">
+                              <time dateTime={latestEvaluation.evaluatedAt}>
+                                {new Date(latestEvaluation.evaluatedAt).toLocaleDateString()}
+                              </time>
+                            </dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-6">
+                            <dt className="text-muted-foreground">Time</dt>
+                            <dd className="text-right tabular-nums">
+                              <time dateTime={latestEvaluation.evaluatedAt}>
+                                {new Date(latestEvaluation.evaluatedAt).toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </time>
+                            </dd>
+                          </div>
+                        </dl>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          No evaluation result recorded for this agent.
+                        </p>
+                      )}
+                    </div>
+                  </section>
+
+                  <section className="space-y-2">
+                    <h2 className="text-sm font-semibold">Latest version</h2>
+                    <div className="rounded-lg border p-4">
+                      {latestVersion ? (
+                        <dl className="space-y-3 text-sm">
+                          <div className="flex items-center justify-between gap-6">
+                            <dt className="text-muted-foreground">Version</dt>
+                            <dd className="flex items-center gap-2 text-right font-medium">
+                              v{latestVersion.version}
+                              <Badge variant="secondary">Latest</Badge>
+                            </dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-6">
+                            <dt className="text-muted-foreground">Date</dt>
+                            <dd className="text-right tabular-nums">
+                              {latestVersion.createdAt
+                                ? new Date(latestVersion.createdAt).toLocaleDateString()
+                                : 'Unavailable'}
+                            </dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-6">
+                            <dt className="text-muted-foreground">Time</dt>
+                            <dd className="text-right tabular-nums">
+                              {latestVersion.createdAt
+                                ? new Date(latestVersion.createdAt).toLocaleTimeString([], {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })
+                                : 'Unavailable'}
+                            </dd>
+                          </div>
+                          {latestVersion.promptVersion ? (
+                            <div className="flex items-center justify-between gap-6">
+                              <dt className="text-muted-foreground">Prompt version</dt>
+                              <dd className="text-right">{latestVersion.promptVersion}</dd>
+                            </div>
+                          ) : null}
+                          {latestVersion.instructionVersion ? (
+                            <div className="flex items-center justify-between gap-6">
+                              <dt className="text-muted-foreground">Instruction version</dt>
+                              <dd className="text-right">{latestVersion.instructionVersion}</dd>
+                            </div>
+                          ) : null}
+                          {latestVersion.toolDefinitionVersion ? (
+                            <div className="flex items-center justify-between gap-6">
+                              <dt className="text-muted-foreground">Tool definition version</dt>
+                              <dd className="text-right">{latestVersion.toolDefinitionVersion}</dd>
+                            </div>
+                          ) : null}
+                        </dl>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          A version is recorded when this agent runs for the first time.
+                        </p>
+                      )}
+                    </div>
+                  </section>
+                </div>
+              </CardContent>
+            </Card>
+
+            <section className="space-y-3">
+              <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-semibold">Execution history</h2>
+                  <p className="text-sm text-muted-foreground">
+                    Search and inspect runs for this agent.
+                  </p>
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground sm:mt-0 sm:shrink-0">
+                  {agentExecutions.length.toLocaleString()} total executions
+                </p>
+              </div>
+
+              <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(16rem,0.85fr)_minmax(16rem,1fr)] sm:items-center">
+                <div className="relative min-w-0">
+                  <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={search}
+                    onChange={(event) => {
+                      setSearch(event.target.value);
+                      setPageIndex(0);
+                    }}
+                    placeholder="Search execution ID…"
+                    aria-label="Search execution ID"
+                    className="pl-9"
+                  />
+                </div>
+                <MultiSelect
+                  value={statuses}
+                  onValueChange={(values) => {
+                    setStatuses(values as ExecutionStatus[]);
+                    setPageIndex(0);
+                  }}
+                  options={[
+                    'queued',
+                    'running',
+                    'waiting_approval',
+                    'completed',
+                    'failed',
+                    'cancelled',
+                  ].map((value) => ({
+                    value,
+                    label:
+                      value === 'waiting_approval'
+                        ? 'Waiting for human approval'
+                        : value.charAt(0).toUpperCase() + value.slice(1),
+                  }))}
+                  placeholder="All statuses"
+                  ariaLabel="Filter by execution status"
+                  singleLine
+                  maxCount={1}
+                />
+              </div>
+
+              <DataGrid
+                table={executionTable}
+                recordCount={filteredExecutions.length}
+                tableLayout={{
+                  dense: true,
+                  rowBorder: true,
+                  headerBackground: false,
+                  width: 'auto',
+                }}
+                emptyMessage={
+                  agentExecutions.length === 0
+                    ? 'No executions recorded for this agent yet.'
+                    : 'No executions match these filters.'
+                }
+              >
+                <DataGridContainer className="overflow-hidden rounded-lg border">
+                  <ScrollArea className="w-full">
+                    <DataGridTable />
+                    <ScrollBar orientation="horizontal" />
+                  </ScrollArea>
+                </DataGridContainer>
+              </DataGrid>
+
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                  <span>
+                    Showing {firstRow}–{lastRow} of {filteredExecutions.length.toLocaleString()}
+                  </span>
+                  <Select
+                    value={String(pageSize)}
+                    onValueChange={(value) => {
+                      setPageSize(Number(value) as (typeof PAGE_SIZES)[number]);
+                      setPageIndex(0);
+                    }}
+                  >
+                    <SelectTrigger className="h-8 w-20" aria-label="Rows per page">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PAGE_SIZES.map((size) => (
+                        <SelectItem key={size} value={String(size)}>
+                          {size}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <span>Rows per page</span>
+                </div>
+                {pageCount > 1 ? (
+                  <Pagination className="mx-0 w-auto justify-start sm:justify-end">
+                    <PaginationContent>
+                      <PaginationItem>
+                        <PaginationPrevious
+                          href="#"
+                          aria-disabled={safePageIndex === 0}
+                          className={
+                            safePageIndex === 0 ? 'pointer-events-none opacity-50' : undefined
+                          }
+                          onClick={(event) => {
+                            event.preventDefault();
+                            setPageIndex((current) => Math.max(0, current - 1));
+                          }}
+                        />
+                      </PaginationItem>
+                      <PaginationItem>
+                        <span className="px-2 text-xs text-muted-foreground">
+                          Page {safePageIndex + 1} of {pageCount}
+                        </span>
+                      </PaginationItem>
+                      <PaginationItem>
+                        <PaginationNext
+                          href="#"
+                          aria-disabled={safePageIndex >= pageCount - 1}
+                          className={
+                            safePageIndex >= pageCount - 1
+                              ? 'pointer-events-none opacity-50'
+                              : undefined
+                          }
+                          onClick={(event) => {
+                            event.preventDefault();
+                            setPageIndex((current) => Math.min(pageCount - 1, current + 1));
+                          }}
+                        />
+                      </PaginationItem>
+                    </PaginationContent>
+                  </Pagination>
+                ) : null}
+              </div>
+            </section>
+          </>
+        ) : !loading && !error ? (
+          <Card>
+            <CardContent className="py-10 text-center text-sm text-muted-foreground">
+              No agents are registered yet.
+            </CardContent>
+          </Card>
+        ) : null}
+      </section>
+    </main>
+  );
+}

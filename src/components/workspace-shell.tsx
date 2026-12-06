@@ -1,23 +1,14 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { WorkspaceRuntimeProvider } from '@/components/workspace-runtime-provider';
+import { WorkspaceRecoveryMonitor } from '@/components/workspace-recovery-monitor';
+import { workspaceNavigation } from '@/components/workspace-navigation';
+import { useWorkspaceShortcuts } from '@/hooks/use-workspace-shortcuts';
 import { EvaluationWorkbench } from '@/components/evaluation-workbench';
-import {
-  Activity,
-  Bot,
-  ChevronDown,
-  ClipboardCheck,
-  Cpu,
-  GitCompareArrows,
-  ListChecks,
-  Plus,
-  Settings,
-  ShieldCheck,
-  CircleHelp,
-} from 'lucide-react';
+import { Bot, ChevronDown, CircleHelp, ClipboardCheck, Cpu, ListChecks, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -53,67 +44,6 @@ import {
   SidebarTrigger,
   useSidebar,
 } from '@/components/ui/sidebar';
-import { recoverStaleExecutions } from '@/persistence/database';
-import { recoverPageUnloadMarkers } from '@/persistence/unload-recovery';
-import { WORKSPACE_CHANNEL } from '@/config/channels';
-
-function WorkspaceRecoveryMonitor() {
-  useEffect(() => {
-    let stopped = false;
-    let running = false;
-    const channel = new BroadcastChannel(WORKSPACE_CHANNEL);
-
-    const check = async (): Promise<void> => {
-      if (stopped || running || document.visibilityState === 'hidden') return;
-
-      running = true;
-
-      try {
-        const unloadResult = await recoverPageUnloadMarkers();
-        // Do not let the generic stale-lease path mark an explicitly unloaded job
-        // as failed while its unload marker is waiting for the previous worker lock.
-        const staleRecovered = unloadResult.pending === 0 ? await recoverStaleExecutions() : 0;
-        const recovered = unloadResult.recovered + staleRecovered;
-
-        if (recovered > 0) {
-          channel.postMessage({ type: 'workspace-recovery', recovered });
-        }
-      } catch {
-        // Recovery is best-effort here; the next low-priority pass retries it.
-      } finally {
-        running = false;
-      }
-    };
-
-    const interval = window.setInterval(() => {
-      check().catch(() => undefined);
-    }, 15_000);
-    const onVisibilityChange = (): void => {
-      if (document.visibilityState === 'visible') check().catch(() => undefined);
-    };
-
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    check().catch(() => undefined);
-
-    return () => {
-      stopped = true;
-      channel.close();
-      window.clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, []);
-
-  return null;
-}
-
-const navigation = [
-  { href: '/', label: 'Executions', icon: Activity },
-  { href: '/agents', label: 'Agents', icon: Bot },
-  { href: '/evaluations', label: 'Evaluations', icon: ShieldCheck },
-  { href: '/compare', label: 'Comparisons', icon: GitCompareArrows },
-  { href: '/settings', label: 'Settings', icon: Settings },
-  { href: '/how-it-works', label: 'How this works', icon: CircleHelp },
-] as const;
 
 function WorkspaceNavigation({ children }: Readonly<{ children: React.ReactNode }>) {
   const { isMobile, setOpenMobile } = useSidebar();
@@ -124,51 +54,7 @@ function WorkspaceNavigation({ children }: Readonly<{ children: React.ReactNode 
     window.dispatchEvent(new CustomEvent('agenttrace:create', { detail: action }));
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.repeat || event.isComposing)
-        return;
-
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      const isEditing =
-        target?.isContentEditable ||
-        Boolean(
-          target?.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]'),
-        );
-
-      if (createMenuOpen && /^[1-4]$/.test(event.key) && !isEditing) {
-        event.preventDefault();
-        dispatchCreate(
-          (
-            {
-              '1': 'groq-task',
-              '2': 'local-task',
-              '3': 'evaluation',
-              '4': 'suite',
-            } as const
-          )[event.key as '1' | '2' | '3' | '4'],
-        );
-
-        return;
-      }
-
-      if (
-        isEditing ||
-        createMenuOpen ||
-        document.querySelector('[role="dialog"][data-state="open"]')
-      )
-        return;
-
-      if (!createMenuOpen && event.key.toLowerCase() === 'n') {
-        event.preventDefault();
-        setCreateMenuOpen(true);
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [createMenuOpen, dispatchCreate]);
+  useWorkspaceShortcuts(createMenuOpen, setCreateMenuOpen, dispatchCreate);
 
   return (
     <>
@@ -197,7 +83,7 @@ function WorkspaceNavigation({ children }: Readonly<{ children: React.ReactNode 
           <SidebarGroup>
             <SidebarGroupLabel>Workspace</SidebarGroupLabel>
             <SidebarMenu>
-              {navigation.map(({ href, label, icon: Icon }) => {
+              {workspaceNavigation.map(({ href, label, icon: Icon }) => {
                 const isActive =
                   href === '/'
                     ? pathname === '/' || pathname.startsWith('/executions/')

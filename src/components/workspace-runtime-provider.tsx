@@ -114,6 +114,8 @@ export function WorkspaceRuntimeProvider({ children }: { readonly children: Reac
   );
   const notifiedExecutionRef = useRef<string | null>(null);
   const terminalNotifiedRef = useRef<string | null>(null);
+  const approvalToastExecutionRef = useRef<string | null>(null);
+  const approvalToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const executionId = runtime.activeExecutionId;
@@ -131,6 +133,22 @@ export function WorkspaceRuntimeProvider({ children }: { readonly children: Reac
     if (status === 'running' || status === 'waiting_approval') {
       notifiedExecutionRef.current = trackedExecutionId;
       const waiting = status === 'waiting_approval';
+
+      if (waiting && approvalToastExecutionRef.current !== trackedExecutionId) {
+        if (approvalToastTimerRef.current) clearTimeout(approvalToastTimerRef.current);
+
+        approvalToastExecutionRef.current = trackedExecutionId;
+        approvalToastTimerRef.current = setTimeout(() => {
+          toast.dismiss(toastId);
+          approvalToastTimerRef.current = null;
+          approvalToastExecutionRef.current = null;
+        }, 30_000);
+      } else if (!waiting && approvalToastExecutionRef.current === trackedExecutionId) {
+        if (approvalToastTimerRef.current) clearTimeout(approvalToastTimerRef.current);
+
+        approvalToastTimerRef.current = null;
+        approvalToastExecutionRef.current = null;
+      }
 
       toast.custom(
         (id) => (
@@ -167,7 +185,15 @@ export function WorkspaceRuntimeProvider({ children }: { readonly children: Reac
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => toast.dismiss(id)}
+                    onClick={() => {
+                      toast.dismiss(id);
+
+                      if (approvalToastTimerRef.current)
+                        clearTimeout(approvalToastTimerRef.current);
+
+                      approvalToastTimerRef.current = null;
+                      approvalToastExecutionRef.current = null;
+                    }}
                   >
                     Dismiss
                   </Button>
@@ -178,7 +204,7 @@ export function WorkspaceRuntimeProvider({ children }: { readonly children: Reac
         ),
         {
           id: toastId,
-          duration: waiting ? 30_000 : Infinity,
+          duration: Infinity,
           position: 'bottom-right',
         },
       );
@@ -193,6 +219,11 @@ export function WorkspaceRuntimeProvider({ children }: { readonly children: Reac
     terminalNotifiedRef.current = trackedExecutionId;
     toast.dismiss(toastId);
 
+    if (approvalToastTimerRef.current) clearTimeout(approvalToastTimerRef.current);
+
+    approvalToastTimerRef.current = null;
+    approvalToastExecutionRef.current = null;
+
     if (status === 'completed') {
       toast.success('Task completed', { duration: 3_000 });
     } else if (status === 'failed') {
@@ -205,6 +236,13 @@ export function WorkspaceRuntimeProvider({ children }: { readonly children: Reac
 
     notifiedExecutionRef.current = null;
   }, [runtime.activeExecutionId, runtime.cancelPending, runtime.cancelSimulation, runtime.records]);
+
+  useEffect(
+    () => () => {
+      if (approvalToastTimerRef.current) clearTimeout(approvalToastTimerRef.current);
+    },
+    [],
+  );
 
   return (
     <WorkspaceRuntimeContext.Provider value={value}>

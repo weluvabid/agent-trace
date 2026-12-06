@@ -175,7 +175,7 @@ function WorkspaceNavigation({ children }: Readonly<{ children: React.ReactNode 
         className="w-(--sidebar-width) shrink-0 bg-black"
       >
         <SidebarHeader>
-          <div className="flex h-10 items-center gap-3 px-2">
+          <div className="flex h-10 items-center gap-3 px-2 group-data-[collapsible=icon]:justify-center">
             <div
               role="img"
               aria-label="AgentTrace"

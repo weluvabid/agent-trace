@@ -25,6 +25,41 @@ function durationMs(record: SimulationRecord): number | null {
 }
 
 function outcomeLabel(record: SimulationRecord): string {
+  if (record.execution.status === 'cancelled') {
+    const cancellation = [...record.events]
+      .reverse()
+      .find(
+        (event) =>
+          event.type === 'error' &&
+          typeof event.payload === 'object' &&
+          event.payload !== null &&
+          'code' in event.payload &&
+          event.payload.code === 'SIMULATION_CANCELLED',
+      );
+    const payload = cancellation?.payload;
+
+    if (
+      typeof payload === 'object' &&
+      payload !== null &&
+      'message' in payload &&
+      typeof payload.message === 'string' &&
+      /refreshed or closed|page (?:was )?unload/i.test(payload.message)
+    ) {
+      return 'Cancelled by page refresh or close';
+    }
+
+    if (
+      typeof payload === 'object' &&
+      payload !== null &&
+      'source' in payload &&
+      payload.source === 'workspace_stop'
+    ) {
+      return 'Cancelled by user';
+    }
+
+    return 'Cancelled';
+  }
+
   if (record.execution.status === 'waiting_approval') return 'Approval required';
 
   if (record.execution.status === 'failed') return 'Execution failed';

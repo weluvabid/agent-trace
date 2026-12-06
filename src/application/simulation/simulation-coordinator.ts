@@ -2,6 +2,11 @@ import { RUNTIME_INTENTS } from '@/config/intents';
 import { resolveApproval, resumeApprovedExecution } from '../../domain/approval';
 import { transitionExecution } from '../../domain/state-machine';
 import type { TraceEvent } from '../../domain/model';
+import {
+  createInterruptedRecord,
+  createWorkspaceStopRecord,
+  withWorkerLease,
+} from './simulation-record-lifecycle';
 import { createGroqExecution, GroqProviderUnavailableError } from '../../runtime/groq-agent';
 import type { GroqAgentResult } from '../../runtime/groq-agent';
 import type {
@@ -127,24 +132,9 @@ export class SimulationCoordinator {
           return;
         }
 
-        const timestamp = this.dependencies.now();
-        const event: TraceEvent = {
-          id: `${executionId}:cancelled-by-user`,
-          executionId,
-          sequence: record.events.length,
-          timestamp,
-          type: 'error',
-          payload: { code: 'SIMULATION_CANCELLED', retryable: false, source: 'workspace_stop' },
-        };
-        const cancelled: SimulationRecord = {
-          ...record,
-          execution: {
-            ...record.execution,
-            status: transitionExecution(record.execution.status, 'cancelled'),
-            completedAt: timestamp,
-          },
-          events: [...record.events, event],
-        };
+        const cancelled = createWorkspaceStopRecord(record, this.dependencies.now());
+
+        if (!cancelled) return;
 
         await this.dependencies.repository.update(cancelled);
         this.post({ type: RUNTIME_INTENTS.executionUpdated, record: cancelled });
@@ -180,20 +170,7 @@ export class SimulationCoordinator {
 
   private async persistRecord(record: SimulationRecord, insert: boolean): Promise<void> {
     const ownerRequestId = this.executionOwners.get(record.execution.id);
-    const persisted: SimulationRecord =
-      record.execution.status === 'running' || record.execution.status === 'waiting_approval'
-        ? {
-            ...record,
-            workerLease: {
-              requestId: ownerRequestId ?? 'unknown',
-              heartbeatAt: this.dependencies.now(),
-            },
-          }
-        : (() => {
-            const { workerLease: _workerLease, ...terminalRecord } = record;
-
-            return terminalRecord;
-          })();
+    const persisted = withWorkerLease(record, ownerRequestId, this.dependencies.now());
 
     if (insert) {
       await this.dependencies.repository.insert(persisted, ownerRequestId);
@@ -218,31 +195,15 @@ export class SimulationCoordinator {
 
     if (!record || record.execution.status !== 'running') return;
 
-    const completedAt = this.dependencies.now();
-    const event = {
-      id: `${record.execution.id}:worker-error:${requestId}`,
-      executionId: record.execution.id,
-      sequence: record.events.length,
-      timestamp: completedAt,
-      type: 'error' as const,
-      payload: {
-        code: 'WORKER_EXECUTION_FAILED',
-        retryable: true,
-        message:
-          cause instanceof Error ? cause.message : 'The simulation worker failed unexpectedly.',
-      },
-    };
-    const failed: SimulationRecord = {
-      ...record,
-      execution: {
-        ...record.execution,
-        status: transitionExecution(record.execution.status, 'failed'),
-        completedAt,
-      },
-      events: [...record.events, event],
-    };
+    const failed = createInterruptedRecord(
+      record,
+      requestId,
+      this.dependencies.now(),
+      'failed',
+      cause,
+    );
 
-    await this.persistRecord(failed, false);
+    if (failed) await this.persistRecord(failed, false);
   }
 
   private async cancelInterruptedRecord(requestId: string): Promise<void> {
@@ -255,26 +216,14 @@ export class SimulationCoordinator {
       return;
     }
 
-    const completedAt = this.dependencies.now();
-    const event = {
-      id: `${record.execution.id}:cancelled:${requestId}`,
-      executionId: record.execution.id,
-      sequence: record.events.length,
-      timestamp: completedAt,
-      type: 'error' as const,
-      payload: { code: 'SIMULATION_CANCELLED', retryable: false },
-    };
-    const cancelled: SimulationRecord = {
-      ...record,
-      execution: {
-        ...record.execution,
-        status: transitionExecution(record.execution.status, 'cancelled'),
-        completedAt,
-      },
-      events: [...record.events, event],
-    };
+    const cancelled = createInterruptedRecord(
+      record,
+      requestId,
+      this.dependencies.now(),
+      'cancelled',
+    );
 
-    await this.persistRecord(cancelled, false);
+    if (cancelled) await this.persistRecord(cancelled, false);
   }
 
   private async executeGroqRequest(

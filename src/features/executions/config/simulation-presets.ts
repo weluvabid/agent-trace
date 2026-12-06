@@ -39,7 +39,6 @@ export const simulationPresets: {
 
 export type SimulationDraft = {
   scenarioId: ScenarioId;
-  executionCount: number;
   seed: number;
   failureProbability: number;
   approvalProbability: number;

@@ -6,11 +6,13 @@ import { CircleAlert, LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import type { useSimulationRuntime } from '@/hooks/use-simulation-runtime';
+import { canManuallyResumeExecution } from '@/domain/approval';
 
 type SimulationRuntime = ReturnType<typeof useSimulationRuntime>;
 
 export function useExecutionNotifications(runtime: SimulationRuntime): void {
   const notifiedExecutionRef = useRef<string | null>(null);
+  const dismissedExecutionIdsRef = useRef(new Set<string>());
   const terminalNotifiedRef = useRef<string | null>(null);
   const approvalToastExecutionRef = useRef<string | null>(null);
   const approvalToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -28,7 +30,17 @@ export function useExecutionNotifications(runtime: SimulationRuntime): void {
     const status = record.execution.status;
     const toastId = `execution-${trackedExecutionId}`;
 
+    // Local approval is a separate step from resuming. Keep the execution paused
+    // and don't present the running notification until the user resumes it.
+    if (canManuallyResumeExecution(record.execution, record.events)) {
+      toast.dismiss(toastId);
+
+      return;
+    }
+
     if (status === 'running' || status === 'waiting_approval') {
+      if (dismissedExecutionIdsRef.current.has(trackedExecutionId)) return;
+
       notifiedExecutionRef.current = trackedExecutionId;
       const waiting = status === 'waiting_approval';
 
@@ -85,6 +97,7 @@ export function useExecutionNotifications(runtime: SimulationRuntime): void {
                     variant="outline"
                     onClick={() => {
                       toast.dismiss(id);
+                      dismissedExecutionIdsRef.current.add(trackedExecutionId);
 
                       if (approvalToastTimerRef.current)
                         clearTimeout(approvalToastTimerRef.current);
@@ -104,6 +117,7 @@ export function useExecutionNotifications(runtime: SimulationRuntime): void {
           id: toastId,
           duration: Infinity,
           position: 'bottom-right',
+          onDismiss: () => dismissedExecutionIdsRef.current.add(trackedExecutionId),
         },
       );
 

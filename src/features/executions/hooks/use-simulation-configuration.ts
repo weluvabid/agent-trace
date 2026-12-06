@@ -8,7 +8,6 @@ import {
 } from '@/features/executions/config/simulation-presets';
 
 const INITIAL_DRAFT: SimulationDraft = {
-  executionCount: 5,
   scenarioId: 'refund-policy-lookup',
   seed: 48291,
   failureProbability: 8,

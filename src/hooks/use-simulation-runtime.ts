@@ -38,7 +38,7 @@ export function useSimulationRuntime() {
   const [activeExecutionId, setActiveExecutionId] = useState<string | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
 
-  const startSimulation = useCallback((count: number, options: SimulationOptions): void => {
+  const startSimulation = useCallback((options: SimulationOptions): void => {
     const worker = workerRef.current;
 
     if (!worker) return;
@@ -54,7 +54,7 @@ export function useSimulationRuntime() {
       config: {
         ...DEFAULT_SIMULATION_CONFIG,
         seed: options.seed,
-        executionCount: options.provider === 'groq' ? 1 : count,
+        executionCount: 1,
         behaviour: {
           ...DEFAULT_SIMULATION_CONFIG.behaviour,
           toolFailureProbability: options.failureProbability / 100,
@@ -167,7 +167,7 @@ export function useSimulationRuntime() {
 
     bootstrapStarted.current = true;
 
-    if (records.length === 0) startSimulation(3, DEFAULT_OPTIONS);
+    if (records.length === 0) startSimulation(DEFAULT_OPTIONS);
   }, [hydrated, records.length, startSimulation]);
 
   return {

@@ -148,9 +148,7 @@ export class SimulationCoordinator {
     }
 
     if (command.type === RUNTIME_INTENTS.simulationCancel) {
-      this.cancelSimulation(command);
-
-      return Promise.resolve();
+      return this.cancelSimulation(command);
     }
 
     return this.handleApproval(command);
@@ -390,10 +388,10 @@ export class SimulationCoordinator {
   private async startSimulation(
     command: Extract<RuntimeCommand, { type: typeof RUNTIME_INTENTS.simulationStart }>,
   ): Promise<void> {
-    const config = command.config ?? DEFAULT_SIMULATION_CONFIG;
-    const batchSize = 4;
+    const requestedConfig = command.config ?? DEFAULT_SIMULATION_CONFIG;
+    const config =
+      command.provider === 'groq' ? requestedConfig : { ...requestedConfig, executionCount: 1 };
     const executionIds: string[] = [];
-    let completedCount = 0;
 
     if (this.activeRequests.has(command.requestId)) return;
 
@@ -411,7 +409,7 @@ export class SimulationCoordinator {
       }
 
       this.activeRequests.set(command.requestId, true);
-      validateSimulationConfig(config);
+      validateSimulationConfig(requestedConfig);
 
       if (command.provider === 'groq') {
         const executionId = this.dependencies.createExecutionId();
@@ -477,11 +475,10 @@ export class SimulationCoordinator {
 
         if (executionIds.length === 0) executionIds.push(executionId);
 
-        completedCount = 1;
         await this.dependencies.finishRequest(command.requestId, 'completed');
         this.post({
           type: RUNTIME_INTENTS.simulationProgress,
-          completed: completedCount,
+          completed: 1,
           total: 1,
         });
         this.post({
@@ -493,123 +490,114 @@ export class SimulationCoordinator {
         return;
       }
 
-      for (let offset = 0; offset < config.executionCount; offset += batchSize) {
-        if (!this.activeRequests.get(command.requestId)) break;
+      if (this.activeRequests.get(command.requestId)) {
+        const finalRecord = this.dependencies.simulate(
+          command.input,
+          config,
+          0,
+          this.dependencies.createExecutionId(),
+        );
+        let wasCancelled = false;
 
-        const end = Math.min(config.executionCount, offset + batchSize);
-
-        for (let index = offset; index < end; index += 1) {
-          if (!this.activeRequests.get(command.requestId)) break;
-
-          const finalRecord = this.dependencies.simulate(
-            command.input,
+        await this.dependencies.withExecutionLock(finalRecord.execution.id, async () => {
+          this.executionOwners.set(finalRecord.execution.id, command.requestId);
+          await this.dependencies.putWorkspaceRecord('agents', {
+            id: 'agent_local_simulation',
+            name: 'Local simulation agent',
+            description: 'Rule-based agent policy used by the deterministic browser simulator.',
+          });
+          await this.dependencies.putWorkspaceRecord('agentVersions', {
+            id: 'agent_local_simulation_v1_1',
+            agentId: 'agent_local_simulation',
+            version: '1.1.0',
+            configurationHash: finalRecord.configHash,
+            createdAt: finalRecord.execution.startedAt,
+          });
+          await this.dependencies.putWorkspaceRecord('simulationConfigs', {
+            id: finalRecord.configHash,
             config,
-            index,
-            this.dependencies.createExecutionId(),
-          );
-
-          let wasCancelled = false;
-
-          await this.dependencies.withExecutionLock(finalRecord.execution.id, async () => {
-            this.executionOwners.set(finalRecord.execution.id, command.requestId);
-            await this.dependencies.putWorkspaceRecord('agents', {
-              id: 'agent_local_simulation',
-              name: 'Local simulation agent',
-              description: 'Rule-based agent policy used by the deterministic browser simulator.',
-            });
-            await this.dependencies.putWorkspaceRecord('agentVersions', {
-              id: 'agent_local_simulation_v1_1',
-              agentId: 'agent_local_simulation',
-              version: '1.1.0',
-              configurationHash: finalRecord.configHash,
-              createdAt: finalRecord.execution.startedAt,
-            });
-            await this.dependencies.putWorkspaceRecord('simulationConfigs', {
-              id: finalRecord.configHash,
-              config,
-              algorithmVersion: finalRecord.algorithmVersion,
-              createdAt: finalRecord.execution.startedAt,
-            });
-
-            let current: SimulationRecord = {
-              ...finalRecord,
-              execution: {
-                ...finalRecord.execution,
-                status: 'running',
-                completedAt: undefined,
-              },
-              events: [],
-            };
-
-            await this.persistRecord(current, true);
-            executionIds.push(current.execution.id);
-
-            const eventBatchSize = 3;
-
-            for (
-              let eventOffset = 0;
-              eventOffset < finalRecord.events.length;
-              eventOffset += eventBatchSize
-            ) {
-              if (!this.activeRequests.get(command.requestId)) break;
-
-              const batch = finalRecord.events.slice(eventOffset, eventOffset + eventBatchSize);
-              const simulatedDelay = batch.reduce((total, event) => {
-                const duration =
-                  event.durationMs === undefined
-                    ? 16
-                    : Math.max(12, Math.min(180, event.durationMs * 0.08));
-
-                return total + duration;
-              }, 0);
-
-              await this.dependencies.delay(simulatedDelay);
-              current = { ...current, events: [...current.events, ...batch] };
-              await this.persistRecord(current, false);
-            }
-
-            if (!this.activeRequests.get(command.requestId)) {
-              const cancelledAt = this.dependencies.now();
-              const cancellationEvent = {
-                id: `${current.execution.id}:cancelled`,
-                executionId: current.execution.id,
-                sequence: current.events.length,
-                timestamp: cancelledAt,
-                type: 'error' as const,
-                payload: { code: 'SIMULATION_CANCELLED', retryable: false },
-              };
-
-              current = {
-                ...current,
-                execution: {
-                  ...current.execution,
-                  status: transitionExecution(current.execution.status, 'cancelled'),
-                  completedAt: cancelledAt,
-                },
-                events: [...current.events, cancellationEvent],
-              };
-              await this.persistRecord(current, false);
-              completedCount += 1;
-              wasCancelled = true;
-
-              return;
-            }
-
-            current = { ...finalRecord, events: [...finalRecord.events] };
-            await this.persistRecord(current, false);
-            this.executionOwners.delete(current.execution.id);
-            completedCount += 1;
+            algorithmVersion: finalRecord.algorithmVersion,
+            createdAt: finalRecord.execution.startedAt,
           });
 
-          if (wasCancelled) break;
-        }
+          let current: SimulationRecord = {
+            ...finalRecord,
+            execution: {
+              ...finalRecord.execution,
+              status: 'running',
+              completedAt: undefined,
+            },
+            events: [],
+          };
 
-        this.post({
-          type: RUNTIME_INTENTS.simulationProgress,
-          completed: completedCount,
-          total: config.executionCount,
+          await this.persistRecord(current, true);
+          executionIds.push(current.execution.id);
+
+          const eventBatchSize = 3;
+
+          for (
+            let eventOffset = 0;
+            eventOffset < finalRecord.events.length;
+            eventOffset += eventBatchSize
+          ) {
+            if (!this.activeRequests.get(command.requestId)) break;
+
+            const batch = finalRecord.events.slice(eventOffset, eventOffset + eventBatchSize);
+            const simulatedDelay = batch.reduce((total, event) => {
+              const duration =
+                event.durationMs === undefined
+                  ? 16
+                  : Math.max(12, Math.min(180, event.durationMs * 0.08));
+
+              return total + duration;
+            }, 0);
+
+            await this.dependencies.delay(simulatedDelay);
+
+            if (!this.activeRequests.get(command.requestId)) break;
+
+            current = { ...current, events: [...current.events, ...batch] };
+            await this.persistRecord(current, false);
+          }
+
+          if (!this.activeRequests.get(command.requestId)) {
+            const cancelledAt = this.dependencies.now();
+            const cancellationEvent = {
+              id: `${current.execution.id}:cancelled`,
+              executionId: current.execution.id,
+              sequence: current.events.length,
+              timestamp: cancelledAt,
+              type: 'error' as const,
+              payload: { code: 'SIMULATION_CANCELLED', retryable: false },
+            };
+
+            current = {
+              ...current,
+              execution: {
+                ...current.execution,
+                status: transitionExecution(current.execution.status, 'cancelled'),
+                completedAt: cancelledAt,
+              },
+              events: [...current.events, cancellationEvent],
+            };
+            await this.persistRecord(current, false);
+            wasCancelled = true;
+
+            return;
+          }
+
+          current = { ...finalRecord, events: [...finalRecord.events] };
+          await this.persistRecord(current, false);
+          this.executionOwners.delete(current.execution.id);
         });
-        await this.dependencies.delay(0);
+
+        if (!wasCancelled) {
+          this.post({
+            type: RUNTIME_INTENTS.simulationProgress,
+            completed: 1,
+            total: 1,
+          });
+        }
       }
 
       await this.dependencies.finishRequest(command.requestId, 'completed');
@@ -661,12 +649,29 @@ export class SimulationCoordinator {
     }
   }
 
-  private cancelSimulation(
+  private async cancelSimulation(
     command: Extract<RuntimeCommand, { type: typeof RUNTIME_INTENTS.simulationCancel }>,
-  ): void {
+  ): Promise<void> {
     const owner = this.executionOwners.get(command.executionId);
 
-    if (!owner) {
+    if (owner) {
+      this.activeRequests.set(owner, false);
+      this.post({
+        type: RUNTIME_INTENTS.cancelRequested,
+        requestId: command.requestId,
+        executionId: command.executionId,
+      });
+      this.abortControllers.get(owner)?.abort();
+
+      return;
+    }
+
+    // Local deterministic simulations finish their worker playback when they
+    // reach waiting_approval. The persisted execution remains cancellable even
+    // though there is no longer an in-memory worker owner to abort.
+    const existing = await this.dependencies.repository.get(command.executionId);
+
+    if (!existing?.execution.isSimulated || existing.execution.status !== 'waiting_approval') {
       this.createRequestError(
         command.requestId,
         new Error('Execution is no longer active or cannot be cancelled.'),
@@ -675,13 +680,33 @@ export class SimulationCoordinator {
       return;
     }
 
-    this.activeRequests.set(owner, false);
+    const cancelled = await this.dependencies.withExecutionLock(command.executionId, async () => {
+      const current = await this.dependencies.repository.get(command.executionId);
+
+      if (!current || !current.execution.isSimulated) return undefined;
+
+      const next = createWorkspaceStopRecord(current, this.dependencies.now());
+
+      if (next) await this.dependencies.repository.update(next);
+
+      return next;
+    });
+
+    if (!cancelled) {
+      this.createRequestError(
+        command.requestId,
+        new Error('Execution is no longer active or cannot be cancelled.'),
+      );
+
+      return;
+    }
+
     this.post({
       type: RUNTIME_INTENTS.cancelRequested,
       requestId: command.requestId,
       executionId: command.executionId,
     });
-    this.abortControllers.get(owner)?.abort();
+    this.post({ type: RUNTIME_INTENTS.executionUpdated, record: cancelled });
   }
 
   private async handleApproval(

@@ -167,28 +167,6 @@ export function SimulationSettingsDialog({
                     <FieldGroup className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
                       <Field>
                         <div className="flex justify-between gap-3">
-                          <FieldLabel htmlFor="execution-count">Executions</FieldLabel>
-                          <output className="font-mono text-xs tabular-nums">
-                            {draft.executionCount}
-                          </output>
-                        </div>
-                        <Slider
-                          id="execution-count"
-                          aria-label="Executions"
-                          min={1}
-                          max={100}
-                          step={1}
-                          value={[draft.executionCount]}
-                          onValueChange={([value]) =>
-                            setDraft((current) => ({
-                              ...current,
-                              executionCount: value ?? current.executionCount,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field>
-                        <div className="flex justify-between gap-3">
                           <FieldLabel htmlFor="tool-failure-probability">
                             Tool failure probability
                           </FieldLabel>
@@ -284,10 +262,9 @@ export function SimulationSettingsDialog({
                   <FieldDescription>
                     <span className="font-medium text-foreground">How these controls work:</span>{' '}
                     Tool failure probability is sampled for each tool attempt; approval probability
-                    is sampled once per execution. Small batches will not necessarily match the
-                    exact percentages. Maximum retries counts additional attempts after a failed
-                    tool call. Reusing the same seed and configuration reproduces the same logical
-                    run sequence.
+                    is sampled once for this execution. Maximum retries counts additional attempts
+                    after a failed tool call. Reusing the same seed and configuration reproduces the
+                    same logical execution.
                   </FieldDescription>
                 </>
               ) : null}
@@ -299,7 +276,7 @@ export function SimulationSettingsDialog({
             </Button>
             <Button type="submit">
               <Play className="mr-2 size-4" />
-              {isLocalSimulation ? `Run ${draft.executionCount} runs` : 'Run with Groq'}
+              {isLocalSimulation ? 'Run local task' : 'Run with Groq'}
             </Button>
           </DialogFooter>
         </form>

@@ -133,6 +133,28 @@ describe('SimulationCoordinator', () => {
       payload: { code: 'SIMULATION_CANCELLED', source: 'workspace_stop' },
     });
   });
+  it('creates exactly one local execution even when a legacy request asks for multiple runs', async () => {
+    const harness = createHarness();
+
+    await harness.coordinator.handle(
+      startCommand({ config: { ...DEFAULT_SIMULATION_CONFIG, executionCount: 5 } }),
+    );
+
+    expect(harness.simulate).toHaveBeenCalledTimes(1);
+    expect(harness.simulate).toHaveBeenCalledWith(
+      'test input',
+      { ...DEFAULT_SIMULATION_CONFIG, executionCount: 1 },
+      0,
+      'execution-1',
+    );
+    expect(harness.records.size).toBe(1);
+    expect(harness.messages).toContainEqual({
+      type: RUNTIME_INTENTS.simulationProgress,
+      completed: 1,
+      total: 1,
+    });
+  });
+
   it('persists running checkpoints and the terminal record before accepting a request', async () => {
     const harness = createHarness();
 
@@ -601,6 +623,64 @@ describe('SimulationCoordinator', () => {
       requestId: 'e1b2c3d4-e5f6-4789-a012-123456789abc',
       executionId: 'execution-groq-completed',
     });
+  });
+
+  it('cancels a local execution that is waiting for approval after simulation playback ends', async () => {
+    const harness = createHarness();
+
+    harness.simulate.mockImplementation((_input, _config, _index, id) => {
+      const record = createRecord(id ?? 'execution-generated');
+
+      return {
+        ...record,
+        execution: {
+          ...record.execution,
+          status: 'waiting_approval',
+          provider: 'local_simulation',
+          completedAt: undefined,
+        },
+        events: [
+          ...record.events,
+          {
+            id: `${record.execution.id}:approval-requested`,
+            executionId: record.execution.id,
+            sequence: record.events.length,
+            timestamp: '2026-12-05T00:00:01.000Z',
+            type: 'approval_requested',
+            payload: { reason: 'Review required.', requestedAction: 'Continue task.' },
+          },
+        ],
+      };
+    });
+
+    await harness.coordinator.handle(startCommand());
+
+    expect(harness.records.get('execution-1')?.execution.status).toBe('waiting_approval');
+
+    await harness.coordinator.handle({
+      type: RUNTIME_INTENTS.simulationCancel,
+      requestId: 'b1b2c3d4-e5f6-4789-a012-123456789abc',
+      executionId: 'execution-1',
+    });
+
+    const cancelled = harness.records.get('execution-1');
+
+    expect(cancelled?.execution.status).toBe('cancelled');
+    expect(cancelled?.events.at(-1)).toMatchObject({
+      type: 'error',
+      payload: { code: 'SIMULATION_CANCELLED', source: 'workspace_stop' },
+    });
+    expect(harness.messages).toContainEqual(
+      expect.objectContaining({
+        type: RUNTIME_INTENTS.executionUpdated,
+        record: expect.objectContaining({
+          execution: expect.objectContaining({ status: 'cancelled' }),
+        }),
+      }),
+    );
+    expect(harness.messages.some((message) => message.type === RUNTIME_INTENTS.commandError)).toBe(
+      false,
+    );
   });
 
   it('cancels the active execution and persists a cancellation event', async () => {

@@ -46,7 +46,7 @@ export function WorkspaceTaskDialog() {
     }
 
     configuration.applySettings();
-    runtime.startSimulation(provider === 'groq' ? 1 : configuration.draft.executionCount, {
+    runtime.startSimulation({
       provider,
       inputText: scenario.prompt,
       seed: configuration.draft.seed,

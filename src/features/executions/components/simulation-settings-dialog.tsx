@@ -235,30 +235,33 @@ export function SimulationSettingsDialog({
                           }
                         />
                       </Field>
+                      <Field>
+                        <FieldLabel htmlFor="simulation-seed">Reproducibility seed</FieldLabel>
+                        <Input
+                          id="simulation-seed"
+                          className="font-mono"
+                          type="number"
+                          min="0"
+                          max="4294967295"
+                          step="1"
+                          value={draft.seed}
+                          onChange={(event) =>
+                            setDraft((current) => ({
+                              ...current,
+                              seed: Math.min(
+                                4294967295,
+                                Math.max(0, Number(event.target.value) || 0),
+                              ),
+                            }))
+                          }
+                        />
+                        <FieldDescription>
+                          Use the same seed and configuration to reproduce the same logical run
+                          sequence.
+                        </FieldDescription>
+                      </Field>
                     </FieldGroup>
                   </FieldSet>
-                  <Field className="max-w-sm">
-                    <FieldLabel htmlFor="simulation-seed">Reproducibility seed</FieldLabel>
-                    <Input
-                      id="simulation-seed"
-                      className="font-mono"
-                      type="number"
-                      min="0"
-                      max="4294967295"
-                      step="1"
-                      value={draft.seed}
-                      onChange={(event) =>
-                        setDraft((current) => ({
-                          ...current,
-                          seed: Math.min(4294967295, Math.max(0, Number(event.target.value) || 0)),
-                        }))
-                      }
-                    />
-                    <FieldDescription>
-                      Use the same seed and configuration to reproduce the same logical run
-                      sequence.
-                    </FieldDescription>
-                  </Field>
                   <FieldDescription>
                     <span className="font-medium text-foreground">How these controls work:</span>{' '}
                     Tool failure probability is sampled for each tool attempt; approval probability

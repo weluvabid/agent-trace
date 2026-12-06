@@ -6,6 +6,7 @@ import { Search } from 'lucide-react';
 import Link from 'next/link';
 import type { EvaluationResult } from '@/domain/model';
 import { Badge } from '@/components/ui/badge';
+import { CopyButton } from '@/components/copy-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -44,6 +45,12 @@ import {
 } from '@/features/evaluations/model';
 import { useEvaluationHistory } from '@/features/evaluations/hooks/use-evaluation-history';
 
+function compactId(value: string, start = 12, end = 8): string {
+  if (value.length <= start + end + 1) return value;
+
+  return `${value.slice(0, start)}…${value.slice(-end)}`;
+}
+
 interface EvaluationHistoryProps {
   readonly results: readonly EvaluationResult[];
   readonly onInspect: (result: EvaluationResult) => void;
@@ -79,15 +86,42 @@ export function EvaluationHistory({ results, onInspect }: EvaluationHistoryProps
       {
         accessorKey: 'executionId',
         header: ({ column }) => <DataGridColumnHeader title="Execution" column={column} />,
-        cell: ({ row }) => (
-          <Link
-            href={`/executions/${encodeURIComponent(row.original.executionId)}`}
-            className="inline-flex max-w-full items-center gap-2 font-mono text-xs hover:underline"
-            aria-label={`Open execution ${row.original.executionId}`}
-          >
-            <span className="truncate">{row.original.executionId}</span>
-          </Link>
-        ),
+        cell: ({ row }) => {
+          const { executionId, result } = row.original;
+          const isGroq = result.provider === 'groq';
+          const runtimeLabel =
+            result.provider === 'groq'
+              ? 'Groq'
+              : result.provider === 'local_simulation'
+                ? 'Local'
+                : null;
+
+          return (
+            <div className="min-w-0 space-y-1">
+              <div className="flex min-w-0 items-center gap-1">
+                <Link
+                  href={`/executions/${encodeURIComponent(executionId)}`}
+                  className="truncate font-mono text-xs hover:underline"
+                  aria-label={`Open execution ${executionId}`}
+                  title={executionId}
+                >
+                  {compactId(executionId)}
+                </Link>
+                <CopyButton value={executionId} label="Execution ID" />
+              </div>
+              {runtimeLabel ? (
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <Badge variant={isGroq ? 'default' : 'secondary'}>{runtimeLabel}</Badge>
+                  {isGroq && result.model ? (
+                    <span className="truncate text-xs text-muted-foreground" title={result.model}>
+                      {result.model}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          );
+        },
         size: 220,
       },
       {

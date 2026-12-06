@@ -53,7 +53,7 @@ export interface GroqAgentOptions {
   readonly now?: () => string;
 }
 
-export const GROQ_INSTRUCTION_VERSION = 'agenttrace-scenario-bound-v4';
+export const GROQ_INSTRUCTION_VERSION = 'agenttrace-scenario-bound-v5';
 
 function hashConfig(config: SimulationConfig): string {
   const input = JSON.stringify({

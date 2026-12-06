@@ -1,8 +1,11 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { GROQ_SYSTEM_PROMPT } from './instructions';
 
-// SHA-256 digests of the canonical scenario prompts. Keep this allowlist on the
-// server so the route validates the exact UTF-8 prompt before calling Groq.
+// SHA-256 signatures of the canonical system instructions and scenario prompts.
+// Keep these allowlists on the server so the route validates exact UTF-8 content
+// before calling Groq. Any instruction or scenario prompt change requires a new digest.
+const allowedSystemPromptHash = '39552b18b0dbce16a129972c4e04ceddcf355b60bbaf891dd0fbf6201f9df09d';
+
 const allowedScenarioPromptHashes = [
   '0cd45693b5f984ca698b08f5e0230174229d95f76324f5a1bb15001333458236',
   '25ee0b1a6dc3d34cef0f451ef9e82be2a745cafe37afc2a5a5a834319f5e50aa',
@@ -11,12 +14,14 @@ const allowedScenarioPromptHashes = [
   'ca5af737bc0a0a552dea71c24ab312328707bed7b2158607a12f35ed0a84676a',
 ] as const;
 
-function matchesAllowedPrompt(prompt: string): boolean {
+function matchesSignature(prompt: string, signature: string): boolean {
   const candidate = createHash('sha256').update(prompt, 'utf8').digest();
 
-  return allowedScenarioPromptHashes.some((hash) =>
-    timingSafeEqual(candidate, Buffer.from(hash, 'hex')),
-  );
+  return timingSafeEqual(candidate, Buffer.from(signature, 'hex'));
+}
+
+function matchesAllowedScenarioPrompt(prompt: string): boolean {
+  return allowedScenarioPromptHashes.some((hash) => matchesSignature(prompt, hash));
 }
 
 export function isAllowedGroqScenarioRequest(
@@ -24,8 +29,10 @@ export function isAllowedGroqScenarioRequest(
   userPrompts: readonly string[],
 ): boolean {
   return (
+    systemPrompt !== undefined &&
     systemPrompt === GROQ_SYSTEM_PROMPT &&
+    matchesSignature(systemPrompt, allowedSystemPromptHash) &&
     userPrompts.length === 1 &&
-    matchesAllowedPrompt(userPrompts[0] ?? '')
+    matchesAllowedScenarioPrompt(userPrompts[0] ?? '')
   );
 }

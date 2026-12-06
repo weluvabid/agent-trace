@@ -1,11 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { Copy } from 'lucide-react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { CopyButton } from '@/components/copy-button';
 import { DataGridColumnHeader } from '@/components/reui/data-grid/data-grid-column-header';
 import type { DataGridFeatures } from '@/components/reui/data-grid/data-grid';
 import { formatExecutionStatus } from '@/lib/observability-labels';
@@ -18,13 +16,6 @@ function compactId(value: string, start = 12, end = 8): string {
   if (value.length <= start + end + 1) return value;
 
   return `${value.slice(0, start)}…${value.slice(-end)}`;
-}
-
-function copyValue(value: string, label: string): void {
-  navigator.clipboard.writeText(value).then(
-    () => toast.success(`${label} copied`),
-    () => toast.error(`Unable to copy ${label.toLowerCase()}`),
-  );
 }
 
 export const EXECUTION_GRID_COLUMNS: ColumnDef<DataGridFeatures, ExecutionGridRow>[] = [
@@ -51,17 +42,7 @@ export const EXECUTION_GRID_COLUMNS: ColumnDef<DataGridFeatures, ExecutionGridRo
             >
               {compactId(row.original.id)}
             </Link>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-6 shrink-0"
-              aria-label="Copy execution ID"
-              title="Copy execution ID"
-              onClick={() => copyValue(row.original.id, 'Execution ID')}
-            >
-              <Copy className="size-3" />
-            </Button>
+            <CopyButton value={row.original.id} label="Execution ID" />
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <Badge variant={isGroq ? 'default' : 'secondary'}>{runtimeLabel}</Badge>

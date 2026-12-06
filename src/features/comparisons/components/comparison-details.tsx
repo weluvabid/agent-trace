@@ -3,6 +3,7 @@ import { Check, Info, ShieldAlert } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { CopyButton } from '@/components/copy-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { compareEvaluations } from '@/comparison/compare';
 import type { EvaluationSuite, TraceEvent } from '@/domain/model';
@@ -167,21 +168,27 @@ export function ChangeGroup({
                   {eventInfo ? (
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className="truncate text-xs font-medium">{eventInfo.label}</span>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
+                      <Popover>
+                        <PopoverTrigger asChild>
                           <button
                             type="button"
                             aria-label={`About ${eventInfo.label}`}
-                            className="inline-flex shrink-0 items-center text-muted-foreground"
+                            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <Info className="size-4" />
                           </button>
-                        </TooltipTrigger>
-                        <TooltipContent className="max-w-[min(90vw,28rem)]">
+                        </PopoverTrigger>
+                        <PopoverContent
+                          align="start"
+                          sideOffset={6}
+                          className="w-[min(90vw,28rem)] max-w-[calc(100vw-2rem)] text-sm"
+                        >
                           <p>{eventInfo.description}</p>
-                          <p className="mt-1 font-mono text-xs opacity-75">{change.value}</p>
-                        </TooltipContent>
-                      </Tooltip>
+                          <p className="mt-1 font-mono text-xs text-muted-foreground">
+                            {change.value}
+                          </p>
+                        </PopoverContent>
+                      </Popover>
                     </div>
                   ) : toolInfo ? (
                     <div className="flex flex-wrap gap-1.5">

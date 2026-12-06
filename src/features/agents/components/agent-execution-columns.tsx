@@ -4,6 +4,7 @@ import { getActiveExecutionDuration } from '@/domain/execution-duration';
 import type { ExecutionStatus } from '@/domain/model';
 import type { SimulationRecord } from '@/runtime/contracts';
 import { Badge } from '@/components/ui/badge';
+import { CopyButton } from '@/components/copy-button';
 import { DataGridColumnHeader } from '@/components/reui/data-grid/data-grid-column-header';
 import type { DataGridFeatures } from '@/components/reui/data-grid/data-grid';
 
@@ -22,6 +23,12 @@ function getStatusVariant(
     case 'cancelled':
       return 'outline';
   }
+}
+
+function compactId(value: string, start = 12, end = 8): string {
+  if (value.length <= start + end + 1) return value;
+
+  return `${value.slice(0, start)}…${value.slice(-end)}`;
 }
 
 function formatDuration(record: SimulationRecord): string {
@@ -44,19 +51,38 @@ export function createAgentExecutionColumns(): ColumnDef<DataGridFeatures, Simul
       accessorFn: (record) => record.execution.id,
       id: 'execution',
       header: ({ column }) => <DataGridColumnHeader title="Execution" column={column} />,
-      cell: ({ row }) => (
-        <div className="min-w-0 space-y-1">
-          <Link
-            href={`/executions/${encodeURIComponent(row.original.execution.id)}`}
-            className="font-mono text-xs font-medium hover:underline"
-          >
-            {row.original.execution.id}
-          </Link>
-          {row.original.execution.model ? (
-            <p className="text-xs text-muted-foreground">{row.original.execution.model}</p>
-          ) : null}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const execution = row.original.execution;
+        const isGroq = execution.provider === 'groq';
+        const runtimeLabel = isGroq
+          ? 'Groq'
+          : execution.provider === 'local_simulation' || execution.isSimulated
+            ? 'Local'
+            : 'External';
+
+        return (
+          <div className="min-w-0 space-y-1">
+            <div className="flex min-w-0 items-center gap-1">
+              <Link
+                href={`/executions/${encodeURIComponent(execution.id)}`}
+                className="truncate font-mono text-xs font-medium hover:underline"
+                title={execution.id}
+              >
+                {compactId(execution.id)}
+              </Link>
+              <CopyButton value={execution.id} label="Execution ID" />
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <Badge variant={isGroq ? 'default' : 'secondary'}>{runtimeLabel}</Badge>
+              {isGroq && execution.model ? (
+                <span className="truncate text-xs text-muted-foreground" title={execution.model}>
+                  {execution.model}
+                </span>
+              ) : null}
+            </div>
+          </div>
+        );
+      },
       size: 240,
     },
     {

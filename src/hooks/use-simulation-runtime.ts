@@ -7,6 +7,7 @@ import { DEFAULT_SIMULATION_CONFIG } from '@/runtime/contracts';
 import type { RuntimeMessage } from '@/runtime/contracts';
 import { SimulationWorkerClient } from '@/runtime/worker-client';
 import { useExecutionRecords } from '@/hooks/use-execution-records';
+import { recordPageUnload } from '@/persistence/unload-recovery';
 import { toast } from 'sonner';
 
 export interface SimulationOptions {
@@ -80,6 +81,35 @@ export function useSimulationRuntime() {
       executionId,
     });
   }, [cancelPending]);
+
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      if (!activeExecutionRef.current) return;
+
+      event.preventDefault();
+      // Required by Chromium/Firefox to request the native confirmation dialog.
+      event.returnValue = '';
+    };
+
+    const onPageHide = (event: PageTransitionEvent): void => {
+      // A bfcache transition is not a departure; the page and worker may resume.
+      if (event.persisted) return;
+
+      const executionId = activeExecutionRef.current;
+
+      if (!executionId) return;
+
+      recordPageUnload([executionId]);
+    };
+
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
+
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, []);
 
   useEffect(() => {
     const worker = new SimulationWorkerClient();

@@ -54,6 +54,7 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 import { recoverStaleExecutions } from '@/persistence/database';
+import { recoverPageUnloadMarkers } from '@/persistence/unload-recovery';
 import { WORKSPACE_CHANNEL } from '@/config/channels';
 
 function WorkspaceRecoveryMonitor() {
@@ -68,7 +69,11 @@ function WorkspaceRecoveryMonitor() {
       running = true;
 
       try {
-        const recovered = await recoverStaleExecutions();
+        const unloadResult = await recoverPageUnloadMarkers();
+        // Do not let the generic stale-lease path mark an explicitly unloaded job
+        // as failed while its unload marker is waiting for the previous worker lock.
+        const staleRecovered = unloadResult.pending === 0 ? await recoverStaleExecutions() : 0;
+        const recovered = unloadResult.recovered + staleRecovered;
 
         if (recovered > 0) {
           channel.postMessage({ type: 'workspace-recovery', recovered });

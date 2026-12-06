@@ -181,7 +181,7 @@ export class SimulationCoordinator {
   private async persistRecord(record: SimulationRecord, insert: boolean): Promise<void> {
     const ownerRequestId = this.executionOwners.get(record.execution.id);
     const persisted: SimulationRecord =
-      record.execution.status === 'running'
+      record.execution.status === 'running' || record.execution.status === 'waiting_approval'
         ? {
             ...record,
             workerLease: {

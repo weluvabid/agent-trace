@@ -200,7 +200,7 @@ export async function heartbeatSimulationExecution(
 
     if (
       !current ||
-      current.execution.status !== 'running' ||
+      (current.execution.status !== 'running' && current.execution.status !== 'waiting_approval') ||
       current.workerLease?.requestId !== requestId
     ) {
       return false;
@@ -346,6 +346,99 @@ export async function failRunningExecutionAfterWorkerCrash(
       return true;
     });
   });
+}
+
+/**
+ * Cancels executions explicitly recorded by pagehide after the user confirmed
+ * leaving the page. The unload marker is written synchronously to localStorage;
+ * this transaction performs the durable IndexedDB update on the next load.
+ */
+export async function cancelExecutionsAfterPageUnload(
+  executionIds: readonly string[],
+  now = new Date().toISOString(),
+): Promise<{ readonly cancelledIds: readonly string[]; readonly pendingIds: readonly string[] }> {
+  const cancelledIds: string[] = [];
+  const pendingIds: string[] = [];
+
+  for (const executionId of new Set(executionIds)) {
+    let wasCancelled = false;
+    const acquired = await tryWithExecutionLock(executionId, async () => {
+      const database = await getWorkspaceDatabase();
+      const transaction = database.transaction(
+        [EXECUTIONS, TRACE_EVENTS, SIMULATION_REQUESTS],
+        'readwrite',
+        { durability: 'strict' },
+      );
+
+      return withTransaction(transaction, async () => {
+        const executionStore = transaction.objectStore(EXECUTIONS);
+        const eventStore = transaction.objectStore(TRACE_EVENTS);
+        const current = await executionStore.get(executionId);
+
+        if (
+          !current ||
+          (current.execution.status !== 'running' &&
+            current.execution.status !== 'waiting_approval')
+        ) {
+          return true;
+        }
+
+        const event: TraceEvent = {
+          id: `${executionId}:cancelled-on-page-unload`,
+          executionId,
+          sequence: current.events.length,
+          timestamp: now,
+          type: 'error',
+          payload: {
+            code: 'SIMULATION_CANCELLED',
+            retryable: false,
+            message: 'Execution cancelled because the page was refreshed or closed.',
+          },
+        };
+        const { workerLease: _workerLease, ...recordWithoutLease } = current;
+        const cancelled: SimulationRecord = {
+          ...recordWithoutLease,
+          execution: {
+            ...current.execution,
+            status: transitionExecution(current.execution.status, 'cancelled'),
+            completedAt: now,
+          },
+          events: [...current.events, event],
+        };
+
+        await executionStore.put(cancelled);
+
+        if (!(await eventStore.get(eventKey(event)))) {
+          await eventStore.add(persistedEvent(event));
+        }
+
+        const requestId = current.workerLease?.requestId;
+
+        if (requestId) {
+          const requestStore = transaction.objectStore(SIMULATION_REQUESTS);
+          const request = await requestStore.get(requestId);
+
+          if (request?.status === 'running') {
+            await requestStore.put({
+              ...request,
+              status: 'failed',
+              updatedAt: now,
+              error: 'Execution cancelled because the page was refreshed or closed.',
+            } satisfies SimulationRequestRecord);
+          }
+        }
+
+        wasCancelled = true;
+
+        return true;
+      });
+    });
+
+    if (!acquired) pendingIds.push(executionId);
+    else if (wasCancelled) cancelledIds.push(executionId);
+  }
+
+  return { cancelledIds, pendingIds };
 }
 
 /**

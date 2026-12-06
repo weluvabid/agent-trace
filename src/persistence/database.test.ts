@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { TraceEvent } from '../domain/model';
 import type { SimulationRecord } from '../runtime/contracts';
 import {
+  cancelExecutionsAfterPageUnload,
   claimSimulationRequest,
   failRunningExecutionAfterWorkerCrash,
   getSimulationRecord,
@@ -260,6 +261,90 @@ describe('IndexedDB execution persistence', () => {
     ).rejects.toThrow(/terminal and immutable/);
 
     expect(await getSimulationRecord(executionId)).toEqual(completed);
+  });
+
+  it('cancels running and approval-waiting executions after confirmed page unload', async () => {
+    const runningRequestId = 'request-page-unload-running';
+    const approvalRequestId = 'request-page-unload-approval';
+    const runningId = 'execution-page-unload-running';
+    const approvalId = 'execution-page-unload-approval';
+    const now = '2026-12-06T10:00:00.000Z';
+
+    await claimSimulationRequest(runningRequestId);
+    await claimSimulationRequest(approvalRequestId);
+    await saveSimulationRecord(
+      createRecord(runningId, {
+        workerLease: { requestId: runningRequestId, heartbeatAt: now },
+        events: [createEvent(runningId, 'running-existing-event', 0)],
+      }),
+      runningRequestId,
+    );
+    await saveSimulationRecord(
+      createRecord(approvalId, {
+        execution: {
+          ...createRecord(approvalId).execution,
+          status: 'waiting_approval',
+        },
+        workerLease: { requestId: approvalRequestId, heartbeatAt: now },
+        events: [createEvent(approvalId, 'approval-existing-event', 0)],
+      }),
+      approvalRequestId,
+    );
+
+    const result = await cancelExecutionsAfterPageUnload([runningId, approvalId], now);
+
+    expect(result).toEqual({
+      cancelledIds: [runningId, approvalId],
+      pendingIds: [],
+    });
+
+    const running = await getSimulationRecord(runningId);
+    const approval = await getSimulationRecord(approvalId);
+
+    expect(running).toMatchObject({
+      execution: { status: 'cancelled', completedAt: now },
+      events: [
+        { id: 'running-existing-event', sequence: 0 },
+        {
+          id: `${runningId}:cancelled-on-page-unload`,
+          sequence: 1,
+          payload: { code: 'SIMULATION_CANCELLED', retryable: false },
+        },
+      ],
+    });
+    expect(approval).toMatchObject({
+      execution: { status: 'cancelled', completedAt: now },
+      events: [
+        { id: 'approval-existing-event', sequence: 0 },
+        {
+          id: `${approvalId}:cancelled-on-page-unload`,
+          sequence: 1,
+          payload: { code: 'SIMULATION_CANCELLED', retryable: false },
+        },
+      ],
+    });
+    expect(running?.workerLease).toBeUndefined();
+    expect(approval?.workerLease).toBeUndefined();
+
+    const database = await getWorkspaceDatabase();
+    const transaction = database.transaction('simulationRequests', 'readonly');
+    const requests = await Promise.all([
+      transaction.store.get(runningRequestId),
+      transaction.store.get(approvalRequestId),
+    ]);
+
+    await transaction.done;
+
+    expect(requests).toEqual([
+      expect.objectContaining({
+        status: 'failed',
+        error: expect.stringContaining('refreshed or closed'),
+      }),
+      expect.objectContaining({
+        status: 'failed',
+        error: expect.stringContaining('refreshed or closed'),
+      }),
+    ]);
   });
 
   it('recovers stale worker leases and finalizes the associated request', async () => {

@@ -10,6 +10,7 @@ import {
   finishSimulationRequest,
   failRunningExecutionAfterWorkerCrash,
 } from './database';
+import { recoverPageUnloadMarkers } from './unload-recovery';
 
 export interface ExecutionRepository {
   list(): Promise<SimulationRecord[]>;
@@ -20,7 +21,11 @@ export interface ExecutionRepository {
 
 export const indexedDbExecutionRepository: ExecutionRepository = {
   list: async () => {
-    await recoverStaleExecutions();
+    const unloadRecovery = await recoverPageUnloadMarkers();
+
+    if (unloadRecovery.pending === 0) {
+      await recoverStaleExecutions();
+    }
 
     return listSimulationRecords();
   },

@@ -3,6 +3,15 @@ import { SeededRandom } from './random';
 import type { SimulationConfig } from './contracts';
 import { executeSimulatedTool } from './tools';
 import { GROQ_SYSTEM_PROMPT } from './instructions';
+import { fetchGroqWithRetry, GroqProviderUnavailableError } from './groq-transport';
+import {
+  isCompletionResponse,
+  isRecord,
+  normalizeSearchQuery,
+  stableStringify,
+} from './groq-protocol';
+
+export { GroqProviderUnavailableError };
 
 interface GroqToolCall {
   readonly id: string;
@@ -17,20 +26,6 @@ interface GroqMessage {
   readonly tool_call_id?: string;
 }
 
-interface GroqCompletionResponse {
-  readonly model: string;
-  readonly finishReason?: string | null;
-  readonly message: {
-    readonly content?: string | null;
-    readonly tool_calls?: readonly GroqToolCall[] | null;
-  };
-  readonly usage: {
-    readonly promptTokens: number;
-    readonly completionTokens: number;
-    readonly totalTokens: number;
-  };
-}
-
 export interface GroqUsage {
   readonly promptTokens: number;
   readonly completionTokens: number;
@@ -42,13 +37,6 @@ export interface GroqAgentResult {
   readonly usage: GroqUsage;
   readonly toolCalls: number;
   readonly steps: number;
-}
-
-export class GroqProviderUnavailableError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'GroqProviderUnavailableError';
-  }
 }
 
 export interface GroqAgentOptions {
@@ -391,193 +379,6 @@ export async function executeGroqAgent(options: GroqAgentOptions): Promise<GroqA
   }
 
   throw new Error(`Groq agent reached the ${maxSteps}-step tool-call limit.`);
-}
-
-async function fetchGroqWithRetry(
-  fetcher: typeof fetch,
-  init: RequestInit,
-  signal: AbortSignal,
-  configuredRetries: number,
-  onRetryEvent: (event: Readonly<Record<string, unknown>>) => Promise<void>,
-  consumeProviderRequest: () => void,
-): Promise<{ readonly response: Response; readonly retryAttempts: number }> {
-  const maxRetries = Math.min(configuredRetries, 2);
-  let retryAttempts = 0;
-
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    if (signal.aborted) throw new DOMException('Execution cancelled.', 'AbortError');
-
-    let response: Response;
-
-    consumeProviderRequest();
-
-    try {
-      response = await fetcher('/api/runtime/provider', init);
-    } catch (error) {
-      if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
-        throw error;
-      }
-
-      const exhausted = attempt === maxRetries;
-      const delayMs = exhausted ? 0 : Math.min(250 * 2 ** attempt, 2_000);
-
-      retryAttempts += 1;
-      await onRetryEvent({
-        code: exhausted ? 'PROVIDER_RETRY_EXHAUSTED' : 'PROVIDER_RETRY',
-        source: 'provider_retry',
-        outcome: exhausted ? 'failed' : 'retry_scheduled',
-        retryable: !exhausted,
-        attempt: attempt + 1,
-        maxAttempts: maxRetries + 1,
-        reason: error instanceof Error ? error.message : 'Network request failed.',
-        delayMs,
-      });
-
-      if (exhausted) {
-        throw new GroqProviderUnavailableError(
-          error instanceof Error ? error.message : 'Unable to reach Groq.',
-        );
-      }
-
-      await abortableDelay(delayMs, signal);
-      continue;
-    }
-
-    if (
-      response.status === 429 ||
-      response.headers.get('x-agenttrace-fallback') === 'true' ||
-      response.status < 500
-    ) {
-      return { response, retryAttempts };
-    }
-
-    const exhausted = attempt === maxRetries;
-    const retryAfter = Number(response.headers.get('retry-after'));
-    const delayMs = exhausted
-      ? 0
-      : Number.isFinite(retryAfter) && retryAfter > 0
-        ? Math.min(retryAfter * 1_000, 5_000)
-        : Math.min(250 * 2 ** attempt, 2_000);
-
-    retryAttempts += 1;
-    await onRetryEvent({
-      code: exhausted ? 'PROVIDER_RETRY_EXHAUSTED' : 'PROVIDER_RETRY',
-      source: 'provider_retry',
-      outcome: exhausted ? 'failed' : 'retry_scheduled',
-      retryable: !exhausted,
-      attempt: attempt + 1,
-      maxAttempts: maxRetries + 1,
-      status: response.status,
-      delayMs,
-    });
-
-    if (exhausted) return { response, retryAttempts };
-
-    await abortableDelay(delayMs, signal);
-  }
-
-  throw new Error('Groq request exhausted its retry budget.');
-}
-
-function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException('Execution cancelled.', 'AbortError'));
-
-      return;
-    }
-
-    const timeout = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, milliseconds);
-    const onAbort = (): void => {
-      clearTimeout(timeout);
-      reject(new DOMException('Execution cancelled.', 'AbortError'));
-    };
-
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
-function normalizeSearchQuery(query: string): string {
-  const ignored = new Set([
-    'about',
-    'after',
-    'before',
-    'from',
-    'into',
-    'that',
-    'this',
-    'with',
-    'what',
-    'when',
-    'where',
-    'which',
-    'would',
-    'could',
-    'should',
-    'please',
-    'find',
-    'search',
-    'look',
-  ]);
-
-  return [...new Set(query.toLowerCase().match(/[a-z0-9]+/g) ?? [])]
-    .filter((term) => term.length > 2 && !ignored.has(term))
-    .sort()
-    .join(' ');
-}
-
-function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
-
-  if (isRecord(value)) {
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
-      .join(',')}}`;
-  }
-
-  return JSON.stringify(value) ?? 'null';
-}
-
-function isCompletionResponse(value: unknown): value is GroqCompletionResponse {
-  if (typeof value !== 'object' || value === null) return false;
-
-  const candidate = value as Record<string, unknown>;
-
-  if (
-    typeof candidate.model !== 'string' ||
-    typeof candidate.message !== 'object' ||
-    candidate.message === null
-  ) {
-    return false;
-  }
-
-  const message = candidate.message as Record<string, unknown>;
-  const usage = candidate.usage as Record<string, unknown> | undefined;
-
-  return (
-    (candidate.finishReason === undefined ||
-      candidate.finishReason === null ||
-      typeof candidate.finishReason === 'string') &&
-    (message.content === undefined ||
-      message.content === null ||
-      typeof message.content === 'string') &&
-    (message.tool_calls === undefined ||
-      message.tool_calls === null ||
-      Array.isArray(message.tool_calls)) &&
-    typeof usage === 'object' &&
-    usage !== null &&
-    typeof usage.promptTokens === 'number' &&
-    typeof usage.completionTokens === 'number' &&
-    typeof usage.totalTokens === 'number'
-  );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 async function requestHumanApproval(

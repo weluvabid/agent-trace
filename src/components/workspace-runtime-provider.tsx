@@ -1,9 +1,17 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
-import { LoaderCircle, CircleAlert, X } from 'lucide-react';
+import { CircleAlert, LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { SimulationSettingsDialog } from '@/features/executions/components/simulation-settings-dialog';
@@ -79,8 +87,6 @@ function WorkspaceTaskDialog() {
           : configuration.draft.approvalProbability,
       maxRetries: configuration.draft.maxRetries,
     });
-
-    toast.success(provider === 'groq' ? 'Groq execution submitted.' : 'Local execution submitted.');
   };
 
   return (
@@ -106,55 +112,104 @@ export function WorkspaceRuntimeProvider({ children }: { readonly children: Reac
     () => ({ ...runtime, provider, openTask }),
     [runtime, provider, openTask],
   );
+  const notifiedExecutionRef = useRef<string | null>(null);
+  const terminalNotifiedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const executionId = runtime.activeExecutionId;
+    const trackedExecutionId = executionId ?? notifiedExecutionRef.current;
+
+    if (!trackedExecutionId) return;
+
+    const record = runtime.records.find((item) => item.execution.id === trackedExecutionId);
+
+    if (!record) return;
+
+    const status = record.execution.status;
+    const toastId = `execution-${trackedExecutionId}`;
+
+    if (status === 'running' || status === 'waiting_approval') {
+      notifiedExecutionRef.current = trackedExecutionId;
+      const waiting = status === 'waiting_approval';
+
+      toast.custom(
+        (id) => (
+          <div className="flex w-[min(92vw,390px)] items-start gap-3 rounded-lg border bg-background p-4 text-foreground shadow-lg">
+            {waiting ? (
+              <CircleAlert className="mt-0.5 size-4 shrink-0 text-amber-500" />
+            ) : (
+              <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin text-primary" />
+            )}
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-medium">
+                  {waiting ? 'Waiting for approval' : 'Execution running'}
+                </p>
+                <Badge variant={waiting ? 'outline' : 'secondary'}>
+                  {waiting ? 'Approval' : 'Running'}
+                </Badge>
+              </div>
+              <p className="truncate font-mono text-[10px] text-muted-foreground">
+                {trackedExecutionId}
+              </p>
+              <div className="flex flex-wrap gap-2 pt-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={runtime.cancelPending}
+                  onClick={runtime.cancelSimulation}
+                >
+                  {waiting ? 'Cancel Task' : 'Cancel'}
+                </Button>
+                {waiting ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => toast.dismiss(id)}
+                  >
+                    Dismiss
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ),
+        {
+          id: toastId,
+          duration: waiting ? 30_000 : Infinity,
+          position: 'bottom-right',
+        },
+      );
+
+      return;
+    }
+
+    if (status !== 'completed' && status !== 'failed' && status !== 'cancelled') return;
+
+    if (terminalNotifiedRef.current === trackedExecutionId) return;
+
+    terminalNotifiedRef.current = trackedExecutionId;
+    toast.dismiss(toastId);
+
+    if (status === 'completed') {
+      toast.success('Task completed', { duration: 3_000 });
+    } else if (status === 'failed') {
+      toast.error('Task failed', { duration: 6_000 });
+    } else if (status === 'cancelled') {
+      toast.message('Task cancelled', { duration: 3_000 });
+    } else {
+      return;
+    }
+
+    notifiedExecutionRef.current = null;
+  }, [runtime.activeExecutionId, runtime.cancelPending, runtime.cancelSimulation, runtime.records]);
 
   return (
     <WorkspaceRuntimeContext.Provider value={value}>
       {children}
       <WorkspaceTaskDialog />
-      {runtime.activeExecutionId
-        ? (() => {
-            const active = runtime.records.find(
-              (record) => record.execution.id === runtime.activeExecutionId,
-            );
-            const waiting = active?.execution.status === 'waiting_approval';
-
-            return (
-              <div
-                className="fixed bottom-4 left-1/2 z-50 flex w-[min(92vw,420px)] -translate-x-1/2 items-center gap-3 rounded-full border bg-background/95 px-4 py-2.5 shadow-lg backdrop-blur"
-                role="status"
-                aria-live="polite"
-              >
-                {waiting ? (
-                  <CircleAlert className="size-4 text-amber-500" />
-                ) : (
-                  <LoaderCircle className="size-4 animate-spin text-primary" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">
-                    {waiting ? 'Waiting for approval' : 'Execution running'}
-                  </p>
-                  <p className="truncate font-mono text-[10px] text-muted-foreground">
-                    {runtime.activeExecutionId}
-                  </p>
-                </div>
-                <Badge variant={waiting ? 'outline' : 'secondary'}>
-                  {waiting ? 'Approval' : 'Running'}
-                </Badge>
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  className="size-8 shrink-0"
-                  aria-label="Cancel execution"
-                  disabled={runtime.cancelPending}
-                  onClick={runtime.cancelSimulation}
-                >
-                  <X className="size-4" />
-                </Button>
-              </div>
-            );
-          })()
-        : null}
     </WorkspaceRuntimeContext.Provider>
   );
 }

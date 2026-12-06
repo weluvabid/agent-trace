@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { EvaluationResult, EvaluationSuite } from '@/domain/model';
 import { addWorkspaceRecord, listWorkspaceRecords } from '@/persistence/workspace';
+import {
+  WORKSPACE_DATA_CHANGED,
+  publishWorkspaceDataChanged,
+} from '@/persistence/workspace-events';
 import { useEvaluationSuites } from './use-evaluation-suites';
 
 function mergeEvaluationResults(
@@ -37,29 +41,40 @@ export function useEvaluationWorkspace(): EvaluationWorkspace {
 
   useEffect(() => {
     let cancelled = false;
+    let request = 0;
 
-    listWorkspaceRecords<EvaluationResult>('evaluationResults')
-      .then((storedResults) => {
-        if (!cancelled) {
-          setResults((current) => mergeEvaluationResults(storedResults, current));
-        }
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) {
-          setResultsError(
-            cause instanceof Error ? cause.message : 'Unable to load the local workspace.',
-          );
-        }
-      });
+    const refresh = async (): Promise<void> => {
+      const currentRequest = ++request;
+      const storedResults = await listWorkspaceRecords<EvaluationResult>('evaluationResults');
+
+      if (!cancelled && currentRequest === request) {
+        setResults((current) => mergeEvaluationResults(storedResults, current));
+      }
+    };
+    const onWorkspaceChange = (event: Event): void => {
+      const storeName = (event as CustomEvent<{ storeName?: string }>).detail?.storeName;
+
+      if (storeName === 'evaluationResults') void refresh().catch(() => undefined);
+    };
+
+    window.addEventListener(WORKSPACE_DATA_CHANGED, onWorkspaceChange);
+    void refresh().catch((cause: unknown) => {
+      if (!cancelled)
+        setResultsError(
+          cause instanceof Error ? cause.message : 'Unable to load the local workspace.',
+        );
+    });
 
     return () => {
       cancelled = true;
+      window.removeEventListener(WORKSPACE_DATA_CHANGED, onWorkspaceChange);
     };
   }, []);
 
   const saveResult = useCallback(async (result: EvaluationResult): Promise<void> => {
     await addWorkspaceRecord('evaluationResults', result);
     setResults((current) => [result, ...current]);
+    publishWorkspaceDataChanged('evaluationResults');
   }, []);
 
   return { suites, results, error: suiteError ?? resultsError, saveSuite, saveResult };

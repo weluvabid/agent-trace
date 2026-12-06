@@ -3,6 +3,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
+import { LoaderCircle, CircleAlert, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { SimulationSettingsDialog } from '@/features/executions/components/simulation-settings-dialog';
 import { getAgentScenario } from '@/features/executions/config/scenarios';
 import type { ScenarioId } from '@/features/executions/config/scenarios';
@@ -108,6 +111,50 @@ export function WorkspaceRuntimeProvider({ children }: { readonly children: Reac
     <WorkspaceRuntimeContext.Provider value={value}>
       {children}
       <WorkspaceTaskDialog />
+      {runtime.activeExecutionId
+        ? (() => {
+            const active = runtime.records.find(
+              (record) => record.execution.id === runtime.activeExecutionId,
+            );
+            const waiting = active?.execution.status === 'waiting_approval';
+
+            return (
+              <div
+                className="fixed bottom-4 left-1/2 z-50 flex w-[min(92vw,420px)] -translate-x-1/2 items-center gap-3 rounded-full border bg-background/95 px-4 py-2.5 shadow-lg backdrop-blur"
+                role="status"
+                aria-live="polite"
+              >
+                {waiting ? (
+                  <CircleAlert className="size-4 text-amber-500" />
+                ) : (
+                  <LoaderCircle className="size-4 animate-spin text-primary" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">
+                    {waiting ? 'Waiting for approval' : 'Execution running'}
+                  </p>
+                  <p className="truncate font-mono text-[10px] text-muted-foreground">
+                    {runtime.activeExecutionId}
+                  </p>
+                </div>
+                <Badge variant={waiting ? 'outline' : 'secondary'}>
+                  {waiting ? 'Approval' : 'Running'}
+                </Badge>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="size-8 shrink-0"
+                  aria-label="Cancel execution"
+                  disabled={runtime.cancelPending}
+                  onClick={runtime.cancelSimulation}
+                >
+                  <X className="size-4" />
+                </Button>
+              </div>
+            );
+          })()
+        : null}
     </WorkspaceRuntimeContext.Provider>
   );
 }

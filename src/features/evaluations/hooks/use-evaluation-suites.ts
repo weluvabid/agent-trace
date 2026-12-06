@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { EvaluationSuite } from '@/domain/model';
 import { addWorkspaceRecord, listWorkspaceRecords } from '@/persistence/workspace';
+import {
+  WORKSPACE_DATA_CHANGED,
+  publishWorkspaceDataChanged,
+} from '@/persistence/workspace-events';
 import { initialEvaluationSuites } from '@/evaluation/suites';
 
 interface StoredEvaluationSuite {
@@ -33,21 +37,31 @@ export function useEvaluationSuites(): EvaluationSuites {
 
   useEffect(() => {
     let cancelled = false;
+    let request = 0;
 
-    listWorkspaceRecords<StoredEvaluationSuite>('evaluationSuites')
-      .then((storedSuites) => {
-        if (!cancelled) {
-          setSuites((current) => mergeEvaluationSuites(storedSuites, current));
-        }
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : 'Unable to load evaluation suites.');
-        }
-      });
+    const refresh = async (): Promise<void> => {
+      const currentRequest = ++request;
+      const storedSuites = await listWorkspaceRecords<StoredEvaluationSuite>('evaluationSuites');
+
+      if (!cancelled && currentRequest === request) {
+        setSuites((current) => mergeEvaluationSuites(storedSuites, current));
+      }
+    };
+    const onWorkspaceChange = (event: Event): void => {
+      const storeName = (event as CustomEvent<{ storeName?: string }>).detail?.storeName;
+
+      if (storeName === 'evaluationSuites') void refresh().catch(() => undefined);
+    };
+
+    window.addEventListener(WORKSPACE_DATA_CHANGED, onWorkspaceChange);
+    void refresh().catch((cause: unknown) => {
+      if (!cancelled)
+        setError(cause instanceof Error ? cause.message : 'Unable to load evaluation suites.');
+    });
 
     return () => {
       cancelled = true;
+      window.removeEventListener(WORKSPACE_DATA_CHANGED, onWorkspaceChange);
     };
   }, []);
 
@@ -57,6 +71,7 @@ export function useEvaluationSuites(): EvaluationSuites {
       suite,
     });
     setSuites((current) => [...current, suite]);
+    publishWorkspaceDataChanged('evaluationSuites');
   }, []);
 
   return { suites, error, saveSuite };

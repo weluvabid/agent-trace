@@ -12,6 +12,7 @@ import type { AgentVersion, EvaluationResult, ExecutionStatus } from '@/domain/m
 import type { SimulationRecord } from '@/runtime/contracts';
 import { listSimulationRecords } from '@/persistence/database';
 import { listWorkspaceRecords } from '@/persistence/workspace';
+import { WORKSPACE_DATA_CHANGED } from '@/persistence/workspace-events';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -201,33 +202,51 @@ export default function AgentsPage() {
 
   useEffect(() => {
     let active = true;
+    let request = 0;
 
-    Promise.all([
-      listWorkspaceRecords<AgentRecord>('agents'),
-      listWorkspaceRecords<AgentVersionRecord>('agentVersions'),
-      listSimulationRecords(),
-      listWorkspaceRecords<EvaluationResult>('evaluationResults'),
-    ])
-      .then(([agentRows, versionRows, executionRows, evaluationRows]) => {
-        if (!active) return;
+    const refresh = async (): Promise<void> => {
+      const currentRequest = ++request;
+      const [agentRows, versionRows, executionRows, evaluationRows] = await Promise.all([
+        listWorkspaceRecords<AgentRecord>('agents'),
+        listWorkspaceRecords<AgentVersionRecord>('agentVersions'),
+        listSimulationRecords(),
+        listWorkspaceRecords<EvaluationResult>('evaluationResults'),
+      ]);
 
-        const availableAgents = agentRows.length ? agentRows : DEFAULT_AGENTS;
+      if (!active || currentRequest !== request) return;
 
-        setAgents(availableAgents);
-        setVersions(versionRows);
-        setRecords(executionRows);
-        setEvaluations(evaluationRows);
-        setSelectedAgentId((current) => current || availableAgents[0]?.id || '');
-      })
-      .catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : 'Unable to load agents.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+      const availableAgents = agentRows.length ? agentRows : DEFAULT_AGENTS;
+
+      setAgents(availableAgents);
+      setVersions(versionRows);
+      setRecords(executionRows);
+      setEvaluations(evaluationRows);
+      setSelectedAgentId((current) => current || availableAgents[0]?.id || '');
+      setError(null);
+      setLoading(false);
+    };
+    const onWorkspaceChange = (event: Event): void => {
+      const storeName = (event as CustomEvent<{ storeName?: string }>).detail?.storeName;
+
+      if (storeName && !['agents', 'agentVersions', 'evaluationResults'].includes(storeName))
+        return;
+
+      void refresh().catch((cause: unknown) => {
+        if (active) setError(cause instanceof Error ? cause.message : 'Unable to refresh agents.');
       });
+    };
+
+    window.addEventListener(WORKSPACE_DATA_CHANGED, onWorkspaceChange);
+    void refresh().catch((cause: unknown) => {
+      if (active) {
+        setError(cause instanceof Error ? cause.message : 'Unable to load agents.');
+        setLoading(false);
+      }
+    });
 
     return () => {
       active = false;
+      window.removeEventListener(WORKSPACE_DATA_CHANGED, onWorkspaceChange);
     };
   }, []);
 

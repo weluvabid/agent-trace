@@ -90,7 +90,10 @@ export function useSimulationRuntime() {
       if (message.type === RUNTIME_INTENTS.executionUpdated) {
         upsertRecord(message.record);
 
-        if (message.record.execution.status === 'running') {
+        if (
+          message.record.execution.status === 'running' ||
+          message.record.execution.status === 'waiting_approval'
+        ) {
           activeExecutionRef.current = message.record.execution.id;
           setActiveExecutionId(message.record.execution.id);
         } else if (activeExecutionRef.current === message.record.execution.id) {

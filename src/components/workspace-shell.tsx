@@ -51,6 +51,7 @@ import {
   SidebarProvider,
   SidebarSeparator,
   SidebarTrigger,
+  useSidebar,
 } from '@/components/ui/sidebar';
 import { recoverStaleExecutions } from '@/persistence/database';
 import { WORKSPACE_CHANNEL } from '@/config/channels';
@@ -109,7 +110,8 @@ const navigation = [
   { href: '/how-it-works', label: 'How this works', icon: CircleHelp },
 ] as const;
 
-export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNode }>) {
+function WorkspaceNavigation({ children }: Readonly<{ children: React.ReactNode }>) {
+  const { isMobile, setOpenMobile } = useSidebar();
   const pathname = usePathname();
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const dispatchCreate = useCallback((action: string): void => {
@@ -164,7 +166,7 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
   }, [createMenuOpen, dispatchCreate]);
 
   return (
-    <SidebarProvider>
+    <>
       <WorkspaceRecoveryMonitor />
       <EvaluationWorkbench dialogsOnly />
       <Sidebar
@@ -199,7 +201,13 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
                 return (
                   <SidebarMenuItem key={href}>
                     <SidebarMenuButton asChild isActive={isActive} tooltip={label}>
-                      <Link href={href} aria-current={isActive ? 'page' : undefined}>
+                      <Link
+                        href={href}
+                        aria-current={isActive ? 'page' : undefined}
+                        onClick={() => {
+                          if (isMobile) setOpenMobile(false);
+                        }}
+                      >
                         <Icon aria-hidden="true" />
                         <span>{label}</span>
                       </Link>
@@ -277,83 +285,88 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
                   <CircleHelp className="size-4" />
                 </Button>
               </DialogTrigger>
-              <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
-                <DialogHeader>
+              <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
+                <DialogHeader className="shrink-0 border-b px-6 py-4">
                   <DialogTitle>Keyboard shortcuts and execution guide</DialogTitle>
                   <DialogDescription>
                     Navigate AgentTrace and understand the evidence recorded for each agent attempt.
                   </DialogDescription>
                 </DialogHeader>
-                <section aria-labelledby="keyboard-shortcuts-title" className="space-y-3">
-                  <h3 id="keyboard-shortcuts-title" className="text-sm font-semibold">
-                    Keyboard shortcuts
-                  </h3>
-                  <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
-                    <div className="flex items-center justify-between gap-3">
-                      <dt className="text-muted-foreground">Open creation menu</dt>
-                      <dd>
-                        <kbd className="rounded border bg-muted px-2 py-1 font-mono text-xs">N</kbd>
-                      </dd>
+                <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
+                  \n{' '}
+                  <section aria-labelledby="keyboard-shortcuts-title" className="space-y-3">
+                    <h3 id="keyboard-shortcuts-title" className="text-sm font-semibold">
+                      Keyboard shortcuts
+                    </h3>
+                    <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <dt className="text-muted-foreground">Open creation menu</dt>
+                        <dd>
+                          <kbd className="rounded border bg-muted px-2 py-1 font-mono text-xs">
+                            N
+                          </kbd>
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-3">
+                        <dt className="text-muted-foreground">Choose an action</dt>
+                        <dd>
+                          <kbd className="rounded border bg-muted px-2 py-1 font-mono text-xs">
+                            1–4
+                          </kbd>
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-3">
+                        <dt className="text-muted-foreground">Close dialog or menu</dt>
+                        <dd>
+                          <kbd className="rounded border bg-muted px-2 py-1 font-mono text-xs">
+                            Esc
+                          </kbd>
+                        </dd>
+                      </div>
+                    </dl>
+                    <p className="text-xs text-muted-foreground">
+                      Press N, then 1–4 to open a creation dialog. Use the arrow keys and Enter to
+                      navigate the menu instead. Shortcuts are inactive while typing in a field.
+                    </p>
+                  </section>
+                  <div className="border-t" />
+                  <section aria-labelledby="execution-guide-title" className="space-y-3">
+                    <h3 id="execution-guide-title" className="text-sm font-semibold">
+                      How to read an execution
+                    </h3>
+                    <p className="text-sm text-muted-foreground">
+                      Understand the lifecycle and evidence recorded for each agent attempt.
+                    </p>
+                    <div className="grid gap-4 text-sm sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <h4 className="font-medium">Status</h4>
+                        <p className="text-muted-foreground">
+                          Where the run is in its lifecycle: queued, running, waiting for approval,
+                          completed, cancelled or failed.
+                        </p>
+                      </div>
+                      <div className="space-y-1">
+                        <h4 className="font-medium">Duration</h4>
+                        <p className="text-muted-foreground">
+                          Elapsed time for a finished run. Active runs show their current state.
+                        </p>
+                      </div>
+                      <div className="space-y-1">
+                        <h4 className="font-medium">Tools and events</h4>
+                        <p className="text-muted-foreground">
+                          Tool calls are requested actions. Trace events record inputs, decisions,
+                          approvals and results.
+                        </p>
+                      </div>
+                      <div className="space-y-1">
+                        <h4 className="font-medium">Outcome</h4>
+                        <p className="text-muted-foreground">
+                          The final output explains how the run ended or what it is waiting for.
+                        </p>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <dt className="text-muted-foreground">Choose an action</dt>
-                      <dd>
-                        <kbd className="rounded border bg-muted px-2 py-1 font-mono text-xs">
-                          1–4
-                        </kbd>
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <dt className="text-muted-foreground">Close dialog or menu</dt>
-                      <dd>
-                        <kbd className="rounded border bg-muted px-2 py-1 font-mono text-xs">
-                          Esc
-                        </kbd>
-                      </dd>
-                    </div>
-                  </dl>
-                  <p className="text-xs text-muted-foreground">
-                    Press N, then 1–4 to open a creation dialog. Use the arrow keys and Enter to
-                    navigate the menu instead. Shortcuts are inactive while typing in a field.
-                  </p>
-                </section>
-                <div className="border-t" />
-                <section aria-labelledby="execution-guide-title" className="space-y-3">
-                  <h3 id="execution-guide-title" className="text-sm font-semibold">
-                    How to read an execution
-                  </h3>
-                  <p className="text-sm text-muted-foreground">
-                    Understand the lifecycle and evidence recorded for each agent attempt.
-                  </p>
-                  <div className="grid gap-4 text-sm sm:grid-cols-2">
-                    <div className="space-y-1">
-                      <h4 className="font-medium">Status</h4>
-                      <p className="text-muted-foreground">
-                        Where the run is in its lifecycle: queued, running, waiting for approval,
-                        completed, cancelled or failed.
-                      </p>
-                    </div>
-                    <div className="space-y-1">
-                      <h4 className="font-medium">Duration</h4>
-                      <p className="text-muted-foreground">
-                        Elapsed time for a finished run. Active runs show their current state.
-                      </p>
-                    </div>
-                    <div className="space-y-1">
-                      <h4 className="font-medium">Tools and events</h4>
-                      <p className="text-muted-foreground">
-                        Tool calls are requested actions. Trace events record inputs, decisions,
-                        approvals and results.
-                      </p>
-                    </div>
-                    <div className="space-y-1">
-                      <h4 className="font-medium">Outcome</h4>
-                      <p className="text-muted-foreground">
-                        The final output explains how the run ended or what it is waiting for.
-                      </p>
-                    </div>
-                  </div>
-                </section>
+                  </section>
+                </div>
               </DialogContent>
             </Dialog>
           </div>
@@ -362,6 +375,14 @@ export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNod
           <WorkspaceRuntimeProvider>{children}</WorkspaceRuntimeProvider>
         </div>
       </SidebarInset>
+    </>
+  );
+}
+
+export function WorkspaceShell({ children }: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <SidebarProvider>
+      <WorkspaceNavigation>{children}</WorkspaceNavigation>
     </SidebarProvider>
   );
 }

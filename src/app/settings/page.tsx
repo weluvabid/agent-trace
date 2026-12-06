@@ -18,6 +18,7 @@ import { useExecutionStore } from '@/application/executions/execution-store';
 import { deleteWorkspaceDatabase } from '@/persistence/database-config';
 import { listSimulationRecords } from '@/persistence/database';
 import { listWorkspaceRecords } from '@/persistence/workspace';
+import { WORKSPACE_DATA_CHANGED } from '@/persistence/workspace-events';
 
 interface WorkspaceCounts {
   readonly executions: number;
@@ -107,6 +108,11 @@ export default function SettingsPage() {
     channel.addEventListener('message', () => {
       void refreshCounts().catch(() => undefined);
     });
+    const onWorkspaceDataChanged = (): void => {
+      void refreshCounts().catch(() => undefined);
+    };
+
+    window.addEventListener(WORKSPACE_DATA_CHANGED, onWorkspaceDataChanged);
     document.addEventListener('visibilitychange', onVisibilityChange);
     const refreshInterval = window.setInterval(() => {
       void refreshCounts().catch(() => undefined);
@@ -117,6 +123,7 @@ export default function SettingsPage() {
     return () => {
       active = false;
       channel.close();
+      window.removeEventListener(WORKSPACE_DATA_CHANGED, onWorkspaceDataChanged);
       window.clearInterval(refreshInterval);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };

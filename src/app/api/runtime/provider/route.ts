@@ -162,8 +162,11 @@ export async function POST(request: Request) {
 
   if (!apiKey || !model) {
     return NextResponse.json(
-      { error: 'Configure GROQ_API_KEY and GROQ_MODEL in .env.local before using Groq.' },
-      { status: 503 },
+      {
+        error: 'Configure GROQ_API_KEY and GROQ_MODEL in .env.local before using Groq.',
+        code: 'GROQ_CONFIGURATION_MISSING',
+      },
+      { status: 503, headers: { 'X-AgentTrace-Error': 'configuration' } },
     );
   }
 

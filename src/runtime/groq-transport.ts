@@ -56,6 +56,7 @@ export async function fetchGroqWithRetry(
     }
 
     if (
+      response.headers.get('x-agenttrace-error') === 'configuration' ||
       response.status === 429 ||
       response.headers.get('x-agenttrace-fallback') === 'true' ||
       response.status < 500

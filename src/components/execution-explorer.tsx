@@ -1,7 +1,6 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
-import { toast } from 'sonner';
+import { useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { ExecutionGrid } from '@/components/execution-grid';
 import { ExecutionStatistics } from '@/features/executions/components/execution-statistics';
@@ -9,30 +8,14 @@ import { useWorkspaceRuntime } from '@/components/workspace-runtime-provider';
 import { analysePopulation, wilsonInterval } from '@/runtime/statistics';
 
 export function ExecutionExplorer() {
-  const {
-    provider,
-    records,
-    busy,
-    activeExecutionId,
-    cancelPending,
-    runtimeError,
-    workspaceError,
-    cancelSimulation,
-  } = useWorkspaceRuntime();
+  const { provider, records, busy, activeExecutionId, cancelPending, cancelSimulation } =
+    useWorkspaceRuntime();
 
   const statistics = useMemo(() => analysePopulation(records), [records]);
   const completionInterval = useMemo(
     () => wilsonInterval(statistics.completed, statistics.sampleSize),
     [statistics.completed, statistics.sampleSize],
   );
-
-  useEffect(() => {
-    if (runtimeError) toast.error(runtimeError);
-  }, [runtimeError]);
-
-  useEffect(() => {
-    if (workspaceError) toast.error(workspaceError);
-  }, [workspaceError]);
 
   return (
     <div className="flex min-h-full flex-col bg-background">

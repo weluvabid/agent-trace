@@ -38,6 +38,12 @@ export function useSimulationRuntime() {
   const [activeExecutionId, setActiveExecutionId] = useState<string | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (workspaceError) {
+      toast.error(workspaceError, { id: `workspace-error-${workspaceError}` });
+    }
+  }, [workspaceError]);
+
   const startSimulation = useCallback((options: SimulationOptions): void => {
     const worker = workerRef.current;
 
@@ -155,6 +161,7 @@ export function useSimulationRuntime() {
         setBusy(false);
         setCancelPending(false);
         setRuntimeError(message.message);
+        toast.error(message.message, { id: `runtime-error-${message.message}` });
       }
     });
 

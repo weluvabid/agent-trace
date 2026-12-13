@@ -50,6 +50,7 @@ export function VersionComparisonView() {
     setSelectedBaselineId,
     setSelectedCandidateId,
     comparison,
+    hydrated,
     loadError,
   } = useVersionComparison();
 
@@ -57,21 +58,54 @@ export function VersionComparisonView() {
     if (loadError) toast.error(loadError);
   }, [loadError]);
 
-  if (!comparison || !suite || !baselineRecord || !candidateRecord) {
+  if ((!hydrated && !loadError) || (!comparison && !loadError && eligibleRecords.length >= 2)) {
     return (
       <div className="mx-auto w-full max-w-screen-2xl space-y-4 p-4 sm:p-6 lg:p-8">
         <h1 className="text-2xl font-semibold">Version comparison</h1>
-        {loadError ? (
-          <p className="text-sm text-muted-foreground">Comparison data could not be loaded.</p>
-        ) : (
-          <div className="space-y-4" aria-label="Loading comparison">
-            <Skeleton className="h-24 w-full" />
-            <div className="grid gap-4 md:grid-cols-2">
-              <Skeleton className="h-64 w-full" />
-              <Skeleton className="h-64 w-full" />
-            </div>
+        <div className="space-y-4" aria-label="Loading comparison">
+          <Skeleton className="h-24 w-full" />
+          <div className="grid gap-4 md:grid-cols-2">
+            <Skeleton className="h-64 w-full" />
+            <Skeleton className="h-64 w-full" />
           </div>
-        )}
+        </div>
+      </div>
+    );
+  }
+
+  if (
+    loadError ||
+    eligibleRecords.length < 2 ||
+    !comparison ||
+    !suite ||
+    !baselineRecord ||
+    !candidateRecord
+  ) {
+    const insufficientRuns = eligibleRecords.length < 2;
+
+    return (
+      <div className="mx-auto w-full max-w-screen-2xl space-y-4 p-4 sm:p-6 lg:p-8">
+        <h1 className="text-2xl font-semibold">Version comparison</h1>
+        <div className="rounded-lg border bg-card p-6">
+          <h2 className="text-sm font-semibold">
+            {loadError
+              ? 'Comparison data unavailable'
+              : insufficientRuns
+                ? eligibleRecords.length === 0
+                  ? 'No eligible executions yet'
+                  : 'A second execution is required'
+                : 'Comparison unavailable'}
+          </h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {loadError
+              ? 'Comparison data could not be loaded. Check the workspace and try again.'
+              : insufficientRuns
+                ? eligibleRecords.length === 0
+                  ? 'Run and complete at least two simulations before comparing executions.'
+                  : 'One eligible execution is available. Run and complete another simulation to compare them.'
+                : 'The selected executions or evaluation suite could not be resolved.'}
+          </p>
+        </div>
         <Button asChild variant="outline">
           <Link href="/">Open execution explorer</Link>
         </Button>

@@ -184,7 +184,6 @@ function WorkspaceNavigation({ children }: Readonly<{ children: React.ReactNode 
                   </DialogDescription>
                 </DialogHeader>
                 <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
-                  \n{' '}
                   <section aria-labelledby="keyboard-shortcuts-title" className="space-y-3">
                     <h3 id="keyboard-shortcuts-title" className="text-sm font-semibold">
                       Keyboard shortcuts

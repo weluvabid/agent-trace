@@ -7,7 +7,7 @@ const ELIGIBLE_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 
 export function useVersionComparison() {
   const { suites, error: suiteLoadError } = useEvaluationSuites();
-  const { records, error: executionLoadError } = useExecutionRecords();
+  const { records, error: executionLoadError, hydrated } = useExecutionRecords();
   const [suiteKey, setSuiteKey] = useState('');
   const [selectedBaselineId, setSelectedBaselineId] = useState('');
   const [selectedCandidateId, setSelectedCandidateId] = useState('');
@@ -54,6 +54,7 @@ export function useVersionComparison() {
     setSelectedBaselineId,
     setSelectedCandidateId,
     comparison,
+    hydrated,
     loadError: executionLoadError ?? suiteLoadError,
   };
 }

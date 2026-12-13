@@ -1,9 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { toast } from 'sonner';
 import { ShieldCheck } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import type { ExecutionViewModel } from '@/runtime/contracts';
 import { useExecutionRecords } from '@/hooks/use-execution-records';
 import { evaluateExecution, MAX_EVALUATION_ASSERTIONS } from '@/evaluation/evaluate';
@@ -30,7 +32,12 @@ export function EvaluationWorkbench({ dialogsOnly = false }: { readonly dialogsO
   const [suiteKey, setSuiteKey] = useState(
     `${initialEvaluationSuites[0].id}:v${initialEvaluationSuites[0].version}`,
   );
-  const { records, error: executionLoadError } = useExecutionRecords();
+  const { records, error: executionLoadError, hydrated } = useExecutionRecords();
+  const eligibleRecords = records.filter(
+    (record) =>
+      TERMINAL_EXECUTION_STATUSES.has(record.execution.status) &&
+      Boolean(record.execution.completedAt),
+  );
   const [selectedExecutionId, setSelectedExecutionId] = useState('');
   const [creating, setCreating] = useState(false);
   const [creatingVersion, setCreatingVersion] = useState(false);
@@ -42,12 +49,9 @@ export function EvaluationWorkbench({ dialogsOnly = false }: { readonly dialogsO
   const [activeResultId, setActiveResultId] = useState<string>();
   const [localPersistenceError, setLocalPersistenceError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const executionId = records.some((record) => record.execution.id === selectedExecutionId)
+  const executionId = eligibleRecords.some((record) => record.execution.id === selectedExecutionId)
     ? selectedExecutionId
-    : ((
-        records.find((record) => TERMINAL_EXECUTION_STATUSES.has(record.execution.status)) ??
-        records[0]
-      )?.execution.id ?? '');
+    : (eligibleRecords[0]?.execution.id ?? '');
   const persistenceError = executionLoadError ?? workspaceLoadError ?? localPersistenceError;
   const suite = suites.find((item) => `${item.id}:v${item.version}` === suiteKey) ?? suites[0];
   const storedRecord = records.find((item) => item.execution.id === executionId);
@@ -194,14 +198,24 @@ export function EvaluationWorkbench({ dialogsOnly = false }: { readonly dialogsO
     toast.success('Evaluation completed and saved.');
   }
 
-  const inspectResult = useCallback((result: EvaluationResult): void => {
-    setSuiteKey(`${result.suiteId}:v${result.suiteVersion}`);
-    setSelectedExecutionId(result.executionId);
-    setActiveResultId(result.id);
-    setEvaluationMode('inspect');
-    setAssertionsOpen(false);
-    setEvaluationOpen(true);
-  }, []);
+  const inspectResult = useCallback(
+    (result: EvaluationResult): void => {
+      setSuiteKey(`${result.suiteId}:v${result.suiteVersion}`);
+      setSelectedExecutionId(result.executionId);
+      setActiveResultId(result.id);
+      setEvaluationMode('inspect');
+      setAssertionsOpen(false);
+      setEvaluationOpen(true);
+    },
+    [
+      setSuiteKey,
+      setSelectedExecutionId,
+      setActiveResultId,
+      setEvaluationMode,
+      setAssertionsOpen,
+      setEvaluationOpen,
+    ],
+  );
 
   return (
     <div
@@ -308,8 +322,10 @@ export function EvaluationWorkbench({ dialogsOnly = false }: { readonly dialogsO
         mode={evaluationMode}
         suites={suites}
         suite={suite}
-        records={records}
-        executionId={executionId}
+        records={evaluationMode === 'inspect' ? records : eligibleRecords}
+        executionId={
+          evaluationMode === 'inspect' ? (activeResult?.executionId ?? executionId) : executionId
+        }
         scenario={scenario}
         duration={duration}
         storedRecord={storedRecord}
@@ -347,6 +363,20 @@ export function EvaluationWorkbench({ dialogsOnly = false }: { readonly dialogsO
           );
         }}
       />
+
+      {!dialogsOnly && hydrated && eligibleRecords.length === 0 ? (
+        <Card>
+          <CardContent className="py-6">
+            <p className="text-sm font-semibold">No eligible executions yet</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Run and complete a simulation in the execution explorer before starting an evaluation.
+            </p>
+            <Button asChild className="mt-4" variant="outline">
+              <Link href="/">Open execution explorer</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <EvaluationHistory results={results} onInspect={inspectResult} />
       <p className="text-center text-xs text-muted-foreground">

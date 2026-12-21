@@ -50,7 +50,7 @@ The local runtime uses a seeded PRNG and a rule-based decision policy to generat
 
 The same seed, configuration, and execution index reproduce the same logical event sequence. Wall-clock timestamps and generated execution identifiers are observational metadata and can differ between runs. Generated execution records are tagged as simulated.
 
-The simulator includes local tools for knowledge-base search, document retrieval, and metric calculation. Metric calculations aggregate the canonical weekly scenario dataset shared by both runtimes. The simulator records planning, tool calls and results, retries, approval events, and final outcomes.
+The simulator includes local tools for knowledge-base search, document retrieval, and metric calculation. Metric calculations aggregate the canonical weekly scenario dataset shared by both runtimes. The simulator records planning, tool calls and results, retries, approval events, and outcomes.
 
 ## Persistence and recovery
 
@@ -58,7 +58,7 @@ Execution records and trace events are stored in IndexedDB for the current brows
 
 Simulation requests use a persistent request ledger to prevent duplicate processing when a request is replayed. Worker ownership is coordinated across tabs with the Web Locks API where available. Timestamp leases provide recovery fallback in browsers without Web Locks.
 
-When a worker exits unexpectedly, known running executions are finalised as failed. Stale running executions are also recovered when the workspace is loaded. Recovery writes an error event and preserves the previously committed trace.
+If a worker exits unexpectedly, any active executions are finalized as failed. Stale running executions are also recovered when the workspace is loaded. Recovery writes an error event and preserves the previously committed trace.
 
 Approval resolution and resume operations run through the worker and update the persisted execution record used by the explorer and inspector.
 
@@ -96,6 +96,4 @@ The Groq provider route is protected by Vercel Firewall rate limiting. Configure
 - Request limit: `40`
 - Action: `Default` (HTTP 429)
 
-This limits provider-step requests rather than execution starts. The Groq agent is capped at eight provider HTTP requests per execution, including retries, so the window accommodates five maximum-length executions per IP. Keep the rule scoped to this route; it must not affect unrelated application routes.
-
-The server also records Groq quota headers in Vercel Runtime Cache. New provider requests are paused when the observed daily request quota reaches the 25% reserve or the token-per-minute quota is exhausted. Temporary provider failures activate a short cooldown. If Groq is unavailable for a provider or network reason, AgentTrace preserves the failed Groq trace and starts a separate deterministic local execution. Invalid model output, cancellation, and approval decisions do not trigger fallback.
+If Groq is unavailable for a provider or network reason, AgentTrace preserves the failed Groq trace and starts a separate deterministic local execution.

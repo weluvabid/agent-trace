@@ -41,12 +41,12 @@ The domain layer defines execution records, trace events, state transitions, and
 
 The execution explorer starts work by sending a typed runtime command to the shared worker client. The worker validates the command and delegates it to `SimulationCoordinator`.
 
-The coordinator owns request lifecycle, execution ownership, cancellation, persistence checkpoints, and terminal state transitions. It records execution metadata before work begins and commits trace events as they are produced. The UI receives execution updates from the worker and updates its in-memory Zustand store; IndexedDB remains the durable source of truth.
+The coordinator manages the end-to-end request lifecycle—owning execution, cancellation, checkpointing, and terminal transitions. It records execution metadata before work begins and commits trace events as they are produced. The UI receives execution updates from the worker and updates its in-memory Zustand store; IndexedDB remains the durable source of truth.
 
 AgentTrace provides two execution paths:
 
 - **Local simulation:** a seeded pseudo-random generator and rule-based decision provider select tools and generate reproducible execution behaviour. Configurable failure probability, latency, environment degradation, retry policy, and approval probability drive the simulation.
-- **Groq inference:** the model selects from the exposed tool definitions and generates the final response. The server-side provider route reads the Groq API credential and forwards the completion response to the worker runtime. Read-only and computational tool calls execute through the shared local fixture registry. The `request_human_approval` tool pauses the owning worker continuation and persists an approval request. The inspector records the decision; approval resumes the same Groq conversation, while rejection records the decision and completes the execution with a rejection output. The requested action is not performed. User-requested cancellation follows the separate cancellation lifecycle.
+- **Groq inference:** the model selects from the exposed tool definitions and generates the final response. The server-side provider route reads the Groq API credential and forwards the completion response to the worker runtime. Read-only and computational tool calls execute through the shared local fixture registry. The `request_human_approval` tool pauses the owning worker continuation and persists an approval request. The inspector records the decision; approval resumes the same Groq conversation, while rejection records the decision and completes the execution with a rejection output. User-requested cancellation follows the separate cancellation lifecycle.
 
 Both runtimes use the same tool registry for knowledge search, document retrieval, and metric calculation.
 
@@ -78,7 +78,7 @@ The `agenttrace-workspace` database stores the workspace in the current browser 
 
 Execution records and trace events are committed incrementally. Each trace event is keyed by execution and sequence, while its event ID has a unique index. Repository updates validate append-only event history and legal execution state transitions inside a strict-durability IndexedDB transaction.
 
-The request ledger gives each start request a durable identity. A request is claimed before execution begins, execution IDs are associated with that request, and the request is finalised when its work completes or fails. Replaying a previously claimed request returns its recorded execution association rather than starting the work again.
+The request ledger gives each start request a durable identity. Before execution begins, each request is claimed and linked to its execution IDs, then finalized once its work completes or fails. Replaying a previously claimed request returns its recorded execution association rather than starting the work again.
 
 Zustand holds the current in-memory workspace snapshot for React views. Hooks hydrate that snapshot from IndexedDB and refresh it when worker or cross-tab messages indicate that persisted data has changed.
 
@@ -96,7 +96,7 @@ Cross-tab workspace updates use `BroadcastChannel`. The worker publishes executi
 
 ## Trace reconstruction and inspection
 
-Trace events are persisted as they occur and reconstructed by the trace engine for inspection. The trace engine validates sequence and event relationships and produces integrity diagnostics for the execution inspector. Event payloads retain tool arguments and results, provider metadata, retry details, timing, token usage, approval decisions, and final output.
+Trace events are persisted in real time. During inspection, the trace engine reconstructs these events, verifies their sequence and relationships, and outputs integrity diagnostics to the execution inspector. Event payloads retain tool arguments and results, provider metadata, retry details, timing, token usage, approval decisions, and final output.
 
 Execution statistics are derived from recorded runs. The statistics layer includes completion and failure rates, mean, median, and P95 duration, plus Wilson confidence intervals for rates.
 
